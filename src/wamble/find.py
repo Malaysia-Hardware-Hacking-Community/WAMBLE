@@ -100,6 +100,7 @@ async def main() -> None:
             args.device,
             args.scan_timeout,
             args.connect_timeout,
+            retries=getattr(args, "retries", 0),
             uncached=args.uncached,
         )
         if client is None:

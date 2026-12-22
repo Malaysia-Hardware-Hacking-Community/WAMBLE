@@ -5,36 +5,15 @@ manufacturer company ID and, for beacons, a recognisable frame. This module
 turns those into something readable: the vendor's name, the beacon type, and a
 short identity label used to fill in the blank for ``(unnamed)`` devices.
 
-The company-ID table is a curated subset of the Bluetooth SIG assigned numbers,
-covering the vendors seen most often in a consumer scan. It is deliberately not
-the full ~3,500-entry list; an unknown ID is shown as its hex code rather than
+The company-ID table is the Bluetooth SIG assigned-numbers list (see
+:mod:`wamble.company_ids`). An unknown ID is shown as its hex code rather than
 guessed at.
 """
 
 from typing import Any
 
 from wamble.common import fmt_bytes, learned_identity
-
-#: Curated Bluetooth SIG company identifiers (company ID -> name). Common
-#: consumer vendors only; extend as needed.
-COMPANY_IDS: dict[int, str] = {
-    0x0001: "Nokia",
-    0x0006: "Microsoft",
-    0x000D: "Texas Instruments",
-    0x0059: "Nordic Semiconductor",
-    0x0075: "Samsung Electronics",
-    0x0078: "Nike",
-    0x0087: "Garmin",
-    0x00E0: "Google",
-    0x0157: "Anhui Huami (Amazfit / Mi Band)",
-    0x0171: "Amazon",
-    0x038F: "Xiaomi",
-    0x0499: "Ruuvi Innovations",
-    0x004C: "Apple",
-    0x02E5: "Espressif",
-    0x05A7: "Sonos",
-    0x0822: "Adafruit",
-}
+from wamble.company_ids import COMPANY_IDS
 
 #: Eddystone service UUID (16-bit) and the Apple company ID used by iBeacon.
 EDDYSTONE_UUID_16 = "feaa"
@@ -140,12 +119,62 @@ def _decode_eddystone_url(body: bytes) -> str:
     return scheme + "".join(_expand_url_byte(b) for b in body[1:])
 
 
+def parse_eddystone_uid(data: bytes) -> dict | None:
+    """Decode an Eddystone-UID frame, or None if *data* is not one.
+
+    Layout: type ``0x00``, signed TX power, 10-byte namespace, 6-byte instance.
+    A truncated frame still returns the type so a scan row can be labelled.
+    """
+    if not data or data[0] != 0x00:
+        return None
+    frame: dict[str, Any] = {"type": "Eddystone-UID"}
+    if len(data) >= 2:
+        frame["tx_power"] = int.from_bytes(data[1:2], "big", signed=True)
+    if len(data) >= 12:
+        frame["namespace"] = data[2:12].hex()
+    if len(data) >= 18:
+        frame["instance"] = data[12:18].hex()
+    return frame
+
+
+def parse_eddystone_tlm(data: bytes) -> dict | None:
+    """Decode an Eddystone-TLM frame, or None if *data* is not one.
+
+    Unencrypted TLM (version 0) carries battery mV, temperature, advertisement
+    count and uptime. Encrypted TLM (version 1) is reported as encrypted without
+    inventing plaintext fields.
+    """
+    if not data or data[0] != 0x20:
+        return None
+    frame: dict[str, Any] = {"type": "Eddystone-TLM"}
+    if len(data) < 2:
+        return frame
+    version = data[1]
+    frame["version"] = version
+    if version != 0:
+        frame["encrypted"] = True
+        return frame
+    if len(data) >= 4:
+        frame["battery_mv"] = int.from_bytes(data[2:4], "big")
+    if len(data) >= 6:
+        frame["temperature_c"] = int.from_bytes(data[4:6], "big", signed=True) / 256.0
+    if len(data) >= 10:
+        frame["adv_count"] = int.from_bytes(data[6:10], "big")
+    if len(data) >= 14:
+        frame["uptime_s"] = int.from_bytes(data[10:14], "big") / 10.0
+    return frame
+
+
 def eddystone_from_adv(adv: Any) -> dict | None:
     """Return the Eddystone frame from *adv* service data, or None."""
     for uuid, data in (adv.service_data or {}).items():
         if _short_of(uuid) != EDDYSTONE_UUID_16 or not data:
             continue
         data = bytes(data)
+        if data[0] == 0x00:
+            return parse_eddystone_uid(data)
+        if data[0] == 0x20:
+            return parse_eddystone_tlm(data)
         frame = {"type": _EDDYSTONE_FRAMES.get(data[0], f"Eddystone-0x{data[0]:02x}")}
         if data[0] == 0x10 and len(data) > 2:
             frame["url"] = _decode_eddystone_url(data[2:])

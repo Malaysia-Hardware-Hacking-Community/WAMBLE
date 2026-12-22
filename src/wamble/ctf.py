@@ -233,7 +233,11 @@ async def main() -> None:
 
     # 'enum'/'mtu'/'score' and the rest all need a connection.
     client = await connect(
-        args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+        args.device,
+        args.scan_timeout,
+        args.connect_timeout,
+        uncached=args.uncached,
+        retries=getattr(args, "retries", 0),
     )
     if client is None:
         console.print("[red]Failed to connect.[/red]")

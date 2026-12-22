@@ -201,7 +201,11 @@ async def main() -> None:
     client = None
     try:
         client = await connect(
-            args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+            args.device,
+            args.scan_timeout,
+            args.connect_timeout,
+            uncached=args.uncached,
+            retries=getattr(args, "retries", 0),
         )
         if client is None:
             sys.exit(1)

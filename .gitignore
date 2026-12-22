@@ -217,7 +217,8 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Exploit runtime capture output (regenerated per run)
+# Exploit runtime capture output (regenerated per run). New captures live in
+# the per-user data directory; the legacy in-tree folder is still ignored.
 src/wamble/exploits/captures/
 
 # Saved BLE scans from the TUI device picker (regenerated per scan)

@@ -24,7 +24,13 @@ from typing import Any
 
 from rich.console import Console
 
-from wamble.common import add_connection_args, connect, find_characteristic, short_uuid
+from wamble.common import (
+    add_connection_args,
+    connect,
+    connection_kwargs,
+    find_characteristic,
+    short_uuid,
+)
 
 err = Console(stderr=True)
 
@@ -110,7 +116,10 @@ async def _wait(timeout: float | None) -> None:
 async def run_log(args: argparse.Namespace) -> None:
     """Connect, subscribe, and log each notification until the timeout or Ctrl-C."""
     client = await connect(
-        args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+        args.device,
+        args.scan_timeout,
+        args.connect_timeout,
+        **connection_kwargs(args),
     )
     if client is None:
         return

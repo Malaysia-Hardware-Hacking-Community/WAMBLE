@@ -46,15 +46,22 @@ No `sudo`, no `hcitool`, no BlueZ. Just Python.
 - Bluetooth enabled, and permission to use it
 
 WAMBLE is the `wamble` package (under `src/`). Installing it gives you the
-`wamble-*` commands used throughout this README; you can also run any tool as a
-module with `python -m wamble.<tool>`.
+root `wamble` command and the `wamble-*` commands used throughout this README;
+you can also run any tool as a module with `python -m wamble.<tool>`.
 
 ### macOS
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-pip install -e .                      # provides the wamble-* commands
+pip install -e .                      # provides the wamble and wamble-* commands
+```
+
+For a user-level install without a clone:
+
+```bash
+pipx install .
+# or: uv tool install .
 ```
 
 bleak installs the CoreBluetooth bindings (`pyobjc-framework-corebluetooth`) for
@@ -71,28 +78,43 @@ pip install -r requirements.txt
 pip install -e .
 ```
 
+For a user-level install without a clone:
+
+```powershell
+pipx install .
+# or: uv tool install .
+```
+
 bleak uses the built-in WinRT Bluetooth API, so there are no extra native
 packages. Make sure Bluetooth is turned on (**Settings > Bluetooth & devices**).
 If PowerShell blocks the activate script, allow it for the session with
 `Set-ExecutionPolicy -Scope Process RemoteSigned`. Use `python` (or `py`) in
 place of `python3`.
 
-The install adds all 19 `wamble-*` commands: `wamble-scan`, `wamble-watch`,
-`wamble-enum`, `wamble-gatt`, `wamble-find`, `wamble-battery`,
-`wamble-device-info`, `wamble-mtu`, `wamble-params`, `wamble-ctf`,
-`wamble-export`, `wamble-bench`, `wamble-range`, `wamble-pair`, `wamble-batch`,
-`wamble-profile`, `wamble-adv-log`, `wamble-notify-log` and `wamble-targets`.
-Each is the same as `python -m wamble.<tool>`; for example `wamble-scan -t 15`
-is `python -m wamble.scan -t 15`.
+The install adds the root `wamble` command plus the `wamble-*` tools:
+`wamble-scan`, `wamble-watch`, `wamble-enum`, `wamble-gatt`, `wamble-find`,
+`wamble-battery`, `wamble-device-info`, `wamble-mtu`, `wamble-params`,
+`wamble-ctf`, `wamble-export`, `wamble-bench`, `wamble-range`, `wamble-pair`,
+`wamble-batch`, `wamble-profile`, `wamble-adv-log`, `wamble-notify-log`,
+`wamble-targets`, `wamble-report` and `wamble-doctor`.
+Each is the same as `python -m wamble.<tool>`; for example `wamble scan -t 15`
+is `wamble-scan -t 15` and `python -m wamble.scan -t 15`.
+
+`wamble` with no arguments starts the menu TUI. `wamble doctor` checks the OS,
+Python/`bleak`/`rich` versions, address kind, a short adapter scan, Bluetooth
+permission hints, and the targets/identities/captures paths. Development tools
+install with `pip install -e ".[dev]"`.
 
 ## Quick start
 
 ```bash
-./ble_tui.sh                      # menu TUI driving every tool (macOS/Linux shells)
-.\ble_tui.ps1                     # same menu TUI, native PowerShell (Windows)
-wamble-scan                       # what is advertising near me?
-wamble-enum "Device Name"         # what GATT attributes does it expose?
-wamble-gatt "Device Name"         # poke at it interactively
+wamble                            # cross-platform menu TUI (same as wamble tui)
+wamble doctor                     # preflight this install and the BLE adapter
+./ble_tui.sh                      # launcher; hands off to the Python TUI
+.\ble_tui.ps1                     # Windows launcher; prefer `wamble` to skip ExecutionPolicy
+wamble scan                       # what is advertising near me?
+wamble enum "Device Name"         # what GATT attributes does it expose?
+wamble gatt "Device Name"         # poke at it interactively
 ```
 
 ## Tools
@@ -135,6 +157,7 @@ wamble-scan -m -70                         # ignore anything weaker than -70 dBm
 wamble-scan --plain                        # no table, pipe-friendly
 wamble-scan --write-to scan.json           # save results as JSON
 wamble-scan --csv scan.csv                 # save results as CSV (one row per device)
+wamble-scan --json                         # NDJSON to stdout, status on stderr
 ```
 
 `--write-to` and `--csv` can be combined to write both at once, and both carry
@@ -218,6 +241,8 @@ wamble-enum "Acme Tracker" --readable       # read everything readable
 wamble-enum "Acme Tracker" --filter-uuid 2a  # just UUIDs containing "2a"
 wamble-enum "Acme Tracker" --notify          # subscribe and stream updates
 wamble-enum "Acme Tracker" --uncached        # Windows: bypass a stale GATT cache
+wamble-enum "Acme Tracker" --json            # JSON to stdout, status on stderr
+wamble-enum "Acme Tracker" --retries 3       # retry a flaky connect, with backoff
 ```
 
 ### Interactive client
@@ -227,15 +252,22 @@ $ wamble-gatt "Acme Tracker"
 [gatt] read 2a19
 [gatt] notify 2a37
 [gatt] write-req 6e000001 0100
+[gatt] write-req 2a00 "Hello"
+[gatt] read 2a19 0
+[gatt] profile snapshot.json
 [gatt] unnotify 2a37
 [gatt] quit
 ```
 
 Commands: `services`, `characteristics`, `descriptors`, `read`, `write-req`,
-`write-cmd`, `notify`, `indicate`, `unnotify`, `reconnect`, `help`, `quit`. The
-read, write and subscribe commands take a UUID substring or a handle, matched
-case-insensitively. The [cheatsheet](docs/GATT-CLI-CHEATSHEET.md) explains each
-command and how to build payloads.
+`write-cmd`, `notify`, `indicate`, `unnotify`, `profile`, `reconnect`, `help`,
+`quit`. The read, write and subscribe commands take a UUID substring or a
+handle, matched case-insensitively, and `read` / `write-req` / `write-cmd` also
+resolve descriptors. Write payloads may be hex or a quoted ASCII string.
+`read HANDLE OFFSET` returns the value from that offset. Long writes are
+chunked to the ATT MTU. Tab completes command names. `--log FILE` records the
+session. The [cheatsheet](docs/GATT-CLI-CHEATSHEET.md) explains each command
+and how to build payloads.
 
 ### Scripting (batch commands)
 
@@ -247,6 +279,7 @@ updates:
 ```bash
 wamble-batch "Device Name" script.txt
 cat script.txt | wamble-batch "Device Name" -      # read the script from stdin
+wamble-batch "Device Name" script.txt --stop-on-error --delay 0.2
 ```
 
 ```
@@ -258,7 +291,10 @@ wait 5
 quit
 ```
 
-Blank lines are skipped and anything after `#` is a comment.
+Blank lines are skipped and anything after `#` is a comment. `set NAME value`
+stores a variable, `env NAME` copies an environment variable, and `$NAME` is
+substituted before the command runs. A failed command makes `wamble-batch` exit
+non-zero; `--stop-on-error` stops at the first failure.
 
 ### Finding a UUID, device info, battery
 
@@ -290,14 +326,27 @@ Snapshot a device's whole GATT tree to JSON, then compare two snapshots offline
 
 ```bash
 wamble-export "Acme Tracker"                       # print the GATT tree as JSON
-wamble-export "Acme Tracker" -o before.json        # save a snapshot
-wamble-export "Acme Tracker" -o after.json         # ...and another later
+wamble-export "Acme Tracker" --with-values -o before.json
+wamble-export "Acme Tracker" --with-values --format whad -o profile.json
+wamble-export --show profile.json                  # render WAMBLE or WHAD JSON
 wamble-export --diff before.json after.json        # what changed (no device needed)
 ```
 
-The diff reports services and characteristics added or removed, descriptors
-added or removed, and characteristic properties that changed. The snapshot is
-sorted and stable, so re-exporting the same device diffs clean.
+`--with-values` reads readable characteristics and descriptors into the
+snapshot. `--format whad` emits WHAD's profile JSON (`services` with `uuid`,
+`type_uuid`, `start_handle`, `end_handle`; characteristics with declaration
+handle, integer `properties`, `security`, `value {handle, uuid, data}`,
+`descriptors[]`; `devinfo` with `bd_addr`, `addr_type`, and empty
+`adv_data`/`scan_rsp` when raw advertisement bytes are unavailable). `--show`
+auto-detects either schema. The diff reports services and characteristics added
+or removed, descriptors added or removed, characteristic properties that
+changed, and values when both snapshots recorded them.
+
+On macOS, CoreBluetooth does not expose real ATT handles, so WHAD handle fields
+are bleak's synthesized handles. Prefer UUIDs when comparing a macOS export
+with a sniffer or a Windows export. Raw `adv_data` / `scan_rsp` stay empty
+because neither CoreBluetooth nor WinRT hands applications the HCI advertising
+payload WHAD captures from a radio.
 
 ### Benchmarking
 
@@ -392,14 +441,14 @@ target that is not nearby.
 Beyond the individual tools, WAMBLE ships three extras, all built on the same
 `bleak` core, so the same cross-platform expectations apply:
 
-- **[`ble_tui.sh`](ble_tui.sh)** and **[`ble_tui.ps1`](ble_tui.ps1)**: a
-  keyboard-driven menu that launches every tool below, prompts for the device and
-  arguments, and includes a captures viewer. Use the **`.sh`** on macOS and Linux
-  shells (or WSL and Git Bash), and the **`.ps1`** natively in PowerShell on
-  Windows. You can also call the tools directly. Both launchers have identical
-  menus, including the scan-cache device picker and the general tools
-  (`wamble-export`, `wamble-batch`, `wamble-profile`, `wamble-adv-log`,
-  `wamble-notify-log`, `wamble-targets`).
+- **`wamble` / `wamble tui`**: the cross-platform Python `rich` menu. It covers
+  every `wamble-*` tool, the exploit submenu with authorization prompts, the
+  scan-cache device picker (saved alias, unique advertised name, rescan, manual
+  entry, learned-name labels), and `--uncached` for a stale Windows GATT cache.
+- **[`ble_tui.sh`](ble_tui.sh)** and **[`ble_tui.ps1`](ble_tui.ps1)**: launchers
+  that start the Python TUI when it is importable, and keep the previous menus
+  as a fallback (`WAMBLE_TUI_FALLBACK=1`). Prefer `wamble` on Windows so
+  PowerShell ExecutionPolicy does not block the `.ps1`.
 - **[`wamble.exploits`](src/wamble/exploits/)**: a suite of authorized,
   non-destructive BLE vulnerability demonstrations (unauthenticated GATT harvest,
   posture assessment, LED control PoC, notification capture, capture-replay,
@@ -510,6 +559,10 @@ parsing) is tested without a Bluetooth adapter and runs on any OS:
 python -m pytest -q        # no hardware required
 ```
 
+A real adapter can be checked with `python scripts/hardware_smoke_test.py`.
+Set `WAMBLE_SMOKE_DEVICE` to an owned test device to also connect and perform
+read-only checks.
+
 ## Contributing
 
 Contributions of every kind are welcome, including bug reports, device
@@ -526,10 +579,12 @@ test.
 
 ```
 src/wamble/            the toolkit package (one module per tool)
-  cli.py               the wamble-* console entry points
+  cli.py               the wamble and wamble-* console entry points
+  tui.py               cross-platform rich menu
   common.py, gatt.py   shared Bluetooth helpers
   exploits/            authorized vulnerability demonstrations
-ble_tui.sh, ble_tui.ps1  menu front-ends
+ble_tui.sh, ble_tui.ps1  launchers for the Python TUI (with fallback menus)
+scripts/               hardware smoke test
 tests/                 hardware-free test suite
 docs/                  cheatsheet, governance, authors, CTF walkthrough
 .github/               contributing, code of conduct, security, support, CI

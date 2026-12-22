@@ -25,11 +25,21 @@ dependencies = [
     "rich>=13.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=1.0",
+    "ruff>=0.16,<0.17",
+    "vulture>=2.14",
+    "pylint>=3.2,<5",
+]
+
 [project.urls]
 Homepage = "https://github.com/Malaysia-Hardware-Hacking-Community/WAMBLE"
 Issues = "https://github.com/Malaysia-Hardware-Hacking-Community/WAMBLE/issues"
 
 [project.scripts]
+wamble = "wamble.cli:main"
 wamble-scan = "wamble.cli:scan"
 wamble-watch = "wamble.cli:watch"
 wamble-enum = "wamble.cli:enum"
@@ -49,6 +59,9 @@ wamble-profile = "wamble.cli:profile"
 wamble-adv-log = "wamble.cli:adv_log"
 wamble-notify-log = "wamble.cli:notify_log"
 wamble-targets = "wamble.cli:targets"
+wamble-report = "wamble.cli:report"
+wamble-doctor = "wamble.cli:doctor"
+wamble-tui = "wamble.cli:tui"
 
 [tool.setuptools.dynamic]
 # Read the project version statically from the package's __version__ literal.

@@ -27,9 +27,10 @@ leaving the terminal in a weird state.
 | `services` | List services (UUID, handle, #chars) | `services` |
 | `characteristics` | List characteristics (UUID, handle, properties) | `characteristics` |
 | `descriptors` | List descriptors (e.g. CCCD `2902`) | `descriptors` |
-| `read HANDLE_OR_UUID` | Read a value; prints hex + text | `read 2b10` |
-| `write-req HANDLE_OR_UUID HEX` | Write *with* response, needs the `write` property | `write-req 2a00 4e657744` |
-| `write-cmd HANDLE_OR_UUID HEX` | Write *without* response, needs `write-without-response` | `write-cmd 2b11 3301010000000000000000000000000000000033` |
+| `read HANDLE_OR_UUID [OFFSET]` | Read a characteristic or descriptor; optional offset | `read 2b10` |
+| `write-req HANDLE_OR_UUID HEX_OR_"ASCII"` | Write *with* response, needs the `write` property | `write-req 2a00 "Hello"` |
+| `write-cmd HANDLE_OR_UUID HEX_OR_"ASCII"` | Write *without* response, needs `write-without-response` | `write-cmd 2b11 3301010000000000000000000000000000000033` |
+| `profile [FILE]` | Export the GATT profile with values | `profile snapshot.json` |
 | `notify HANDLE_OR_UUID` | Subscribe; updates stream in until `unnotify` | `notify 18` |
 | `indicate HANDLE_OR_UUID` | Subscribe (acknowledged notifications) | `indicate 18` |
 | `unnotify HANDLE_OR_UUID` | Stop a subscription (works even while updates scroll past) | `unnotify 18` |
@@ -46,7 +47,9 @@ Run `characteristics` and look at the Properties column:
 - Has both → either works, though control points usually expect `write-cmd`.
 
 Pick the wrong one and you get an error naming the property the characteristic is
-missing. `HEX` is raw bytes with no `0x` and no spaces: `3301010000…33`.
+missing. An unquoted even-length hex string is raw bytes with no `0x` and no
+spaces: `3301010000…33`. A quoted payload is sent as ASCII: `write-req 2a00 "Hi"`.
+Writes larger than the ATT MTU are chunked automatically.
 
 ---
 

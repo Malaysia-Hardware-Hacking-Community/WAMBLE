@@ -40,7 +40,7 @@ class TestCompanyName:
         assert company_name(0x0075) == "Samsung Electronics"
 
     def test_unknown_id_is_none(self):
-        assert company_name(0x0211) is None
+        assert company_name(0xFFFE) is None
 
 
 class TestParseIbeacon:
@@ -84,7 +84,7 @@ class TestLabels:
         assert vendor_label(_adv(manufacturer_data={0x0075: b"\x01"})) == "Samsung Electronics"
 
     def test_vendor_label_unknown_is_none(self):
-        assert vendor_label(_adv(manufacturer_data={0x0211: b"\x01"})) is None
+        assert vendor_label(_adv(manufacturer_data={0xFFFE: b"\x01"})) is None
 
     def test_beacon_label_ibeacon(self):
         assert beacon_label(_adv(manufacturer_data={0x004C: IBEACON})) == "iBeacon"
@@ -96,7 +96,7 @@ class TestLabels:
         assert identify(_adv(manufacturer_data={0x0075: b"\x01"})) == "Samsung Electronics"
 
     def test_identify_empty_when_nothing_known(self):
-        assert identify(_adv(manufacturer_data={0x0211: b"\x01"})) == ""
+        assert identify(_adv(manufacturer_data={0xFFFE: b"\x01"})) == ""
 
 
 class TestDecodeManufacturer:
@@ -106,7 +106,7 @@ class TestDecodeManufacturer:
         )
 
     def test_unknown_vendor_shows_hex_id(self):
-        assert decode_manufacturer(_adv(manufacturer_data={0x0211: b"\xaa"})) == "0x0211: aa"
+        assert decode_manufacturer(_adv(manufacturer_data={0xFFFE: b"\xaa"})) == "0xFFFE: aa"
 
     def test_empty_when_no_manufacturer_data(self):
         assert decode_manufacturer(_adv()) == ""

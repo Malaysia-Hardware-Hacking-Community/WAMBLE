@@ -296,6 +296,24 @@ def uuid_name(uuid: Any, default: str = "") -> str:
     return default if not name or name == "Unknown" else name
 
 
+def user_config_dir() -> Path:
+    """Per-user WAMBLE config directory (targets, identities)."""
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "wamble"
+
+
+def user_data_dir() -> Path:
+    """Per-user WAMBLE data directory (captures and other generated files)."""
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "wamble"
+
+
 def targets_path() -> Path:
     """Location of the saved device-target profiles file.
 
@@ -307,11 +325,44 @@ def targets_path() -> Path:
     override = os.environ.get("WAMBLE_TARGETS")
     if override:
         return Path(override)
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "wamble" / "targets.json"
+    return user_config_dir() / "targets.json"
+
+
+def bundled_captures_path() -> Path:
+    """Legacy in-tree captures directory shipped next to the exploit scripts."""
+    return Path(__file__).resolve().parent / "exploits" / "captures"
+
+
+def captures_path() -> Path:
+    """Location of exploit JSON captures.
+
+    Overridable with ``$WAMBLE_CAPTURES``. Otherwise captures live in the
+    per-user data directory (``~/.local/share/wamble/captures`` on macOS and
+    Linux, ``%LOCALAPPDATA%\\wamble\\captures`` on Windows), matching the
+    per-user layout of :func:`targets_path`.
+    """
+    override = os.environ.get("WAMBLE_CAPTURES")
+    if override:
+        return Path(override)
+    return user_data_dir() / "captures"
+
+
+def capture_search_dirs() -> list[Path]:
+    """Directories to search for capture files, newest layout first.
+
+    The per-user directory is preferred. The legacy bundled directory is kept
+    so captures written by older WAMBLE versions remain visible.
+    """
+    primary = captures_path()
+    dirs = [primary]
+    bundled = bundled_captures_path()
+    try:
+        same = bundled.resolve() == primary.resolve()
+    except OSError:
+        same = bundled == primary
+    if not same:
+        dirs.append(bundled)
+    return dirs
 
 
 def load_targets(path: Path | None = None) -> dict[str, str]:
@@ -639,21 +690,15 @@ async def find_device(
     return None
 
 
-async def connect(
+async def _connect_once(
     identifier: str,
-    scan_timeout: float = 15.0,
-    connect_timeout: float = 30.0,
+    scan_timeout: float,
+    connect_timeout: float,
     *,
-    background: bool = False,
-    uncached: bool = False,
+    background: bool,
+    uncached: bool,
 ) -> BleakClient | None:
-    """Connect to a BLE device identified by address or name.
-
-    Returns a BleakClient on success, or None on failure.
-
-    *uncached*: on Windows, bypass the OS GATT service cache (see
-    :func:`client_backend_kwargs`).
-    """
+    """One scan-and-connect attempt. See :func:`connect`."""
     device = await find_device(identifier, scan_timeout)
     if device is None:
         console.print(f"[red]Device '{identifier}' not found.[/red]")
@@ -685,6 +730,52 @@ async def connect(
         return None
 
 
+async def connect(
+    identifier: str,
+    scan_timeout: float = 15.0,
+    connect_timeout: float = 30.0,
+    *,
+    background: bool = False,
+    uncached: bool = False,
+    retries: int = 0,
+) -> BleakClient | None:
+    """Connect to a BLE device identified by address or name.
+
+    Returns a BleakClient on success, or None on failure.
+
+    *uncached*: on Windows, bypass the OS GATT service cache (see
+    :func:`client_backend_kwargs`).
+    *retries*: extra attempts after a failed scan or connect, with exponential
+    backoff (1s, 2s, 4s, … capped at 8s). ``0`` keeps the historical single try.
+    """
+    attempts = max(0, int(retries)) + 1
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            delay = min(2 ** (attempt - 2), 8.0)
+            console.print(
+                f"[yellow]Retrying connection ({attempt}/{attempts}) in {delay:g}s...[/yellow]"
+            )
+            await asyncio.sleep(delay)
+        client = await _connect_once(
+            identifier,
+            scan_timeout,
+            connect_timeout,
+            background=background,
+            uncached=uncached,
+        )
+        if client is not None:
+            return client
+    return None
+
+
+def connection_kwargs(args: Any) -> dict[str, Any]:
+    """Keyword arguments for :func:`connect` taken from a parsed CLI namespace."""
+    return {
+        "uncached": bool(getattr(args, "uncached", False)),
+        "retries": int(getattr(args, "retries", 0) or 0),
+    }
+
+
 def add_connection_args(parser, *, scan_default: float = 15, connect_default: float = 30) -> None:
     """Add the standard ``--scan-timeout`` and ``--connect-timeout`` options.
 
@@ -710,6 +801,13 @@ def add_connection_args(parser, *, scan_default: float = 15, connect_default: fl
             "On Windows, bypass the OS GATT service cache "
             "(winrt use_cached_services=False) so a stale table is re-read"
         ),
+    )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Retry a failed scan/connect this many extra times, with backoff (default: 0)",
     )
 
 
@@ -976,8 +1074,12 @@ __all__ = [
     "advertised_scan_name",
     "ascii_gutter",
     "bluetooth_unavailable_hint",
+    "bundled_captures_path",
+    "capture_search_dirs",
+    "captures_path",
     "client_backend_kwargs",
     "connect",
+    "connection_kwargs",
     "decode_bytes",
     "describe_gatt_error",
     "describe_value",
@@ -1010,6 +1112,8 @@ __all__ = [
     "short_uuid",
     "show_value",
     "targets_path",
+    "user_config_dir",
+    "user_data_dir",
     "uuid16_from_128",
     "uuid_name",
     "write_gatt_char",

@@ -20,6 +20,8 @@ from wamble.common import (
 from wamble.identify import decode_manufacturer, display_name
 
 console = Console()
+# Status goes to stderr when --json is set so stdout stays a clean JSON stream.
+err = Console(stderr=True)
 
 
 def service_uuid_matches(service_filter: str, adv_service_uuids) -> bool:
@@ -195,6 +197,7 @@ def write_exports(
     json_path: str | None,
     csv_path: str | None,
     timeout: float,
+    status: Console | None = None,
 ) -> None:
     """Write the discovery results to the requested file formats, if any.
 
@@ -202,6 +205,7 @@ def write_exports(
     carry identical fields. Does nothing when no output path was given or no
     device was found.
     """
+    status = console if status is None else status
     if not (json_path or csv_path) or not found:
         return
 
@@ -221,11 +225,11 @@ def write_exports(
         }
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(output, f, indent=2)
-        console.print(f"[green]Discovery data written to {json_path}[/green]")
+        status.print(f"[green]Discovery data written to {json_path}[/green]")
 
     if csv_path:
         write_csv(csv_path, records)
-        console.print(f"[green]Discovery data written to {csv_path}[/green]")
+        status.print(f"[green]Discovery data written to {csv_path}[/green]")
 
 
 async def main():
@@ -265,6 +269,11 @@ async def main():
         default=None,
         help="Write discovery data to a CSV file path (one row per device)",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Write one JSON object per device to stdout (status stays on stderr)",
+    )
     args = parser.parse_args()
 
     if args.timeout <= 0:
@@ -290,7 +299,8 @@ async def main():
 
         found[device.address] = (device, adv)
 
-    console.print(f"[cyan]Scanning for {args.timeout:g} seconds...[/cyan]")
+    status = err if args.json else console
+    status.print(f"[cyan]Scanning for {args.timeout:g} seconds...[/cyan]")
     scanner = BleakScanner(detection_callback=detection_callback)
 
     # `async with` starts the scanner on entry and stops it on exit, so there is
@@ -302,26 +312,41 @@ async def main():
     except TimeoutError:
         pass  # normal: the scan ran for its full requested duration
     except KeyboardInterrupt:
-        if console.is_terminal:
-            console.print("[yellow]Scan interrupted.[/yellow]")
+        if status.is_terminal:
+            status.print("[yellow]Scan interrupted.[/yellow]")
     except Exception as exc:
         exit_if_bluetooth_unavailable(exc)
         raise
 
     table, rows = make_table(found)
+    _emit_scan_results(args, found, table, rows, status)
+    write_exports(
+        found,
+        json_path=args.write_to,
+        csv_path=args.csv,
+        timeout=args.timeout,
+        status=status,
+    )
 
+
+def _emit_scan_results(args, found, table, rows, status) -> None:
+    """Print scan results as JSON, plain text, or a rich table."""
+    if args.json:
+        for address, device, adv in rows:
+            print(json.dumps(build_device_record(address, device, adv)))
+        if not found:
+            status.print("[yellow]No devices found.[/yellow]")
+        return
     if not found and not args.name and not args.service and args.min_rssi is None:
         console.print("[yellow]No devices found.[/yellow]")
-    else:
-        if args.plain:
-            for index, (address, device, adv) in enumerate(rows, 1):
-                name = display_name(device, adv)
-                rssi = adv.rssi if adv.rssi is not None else "—"
-                print(f"{index}. {name} [{address}] RSSI: {rssi}")
-        else:
-            console.print(table)
-
-    write_exports(found, json_path=args.write_to, csv_path=args.csv, timeout=args.timeout)
+        return
+    if args.plain:
+        for index, (address, device, adv) in enumerate(rows, 1):
+            name = display_name(device, adv)
+            rssi = adv.rssi if adv.rssi is not None else "—"
+            print(f"{index}. {name} [{address}] RSSI: {rssi}")
+        return
+    console.print(table)
 
 
 if __name__ == "__main__":
