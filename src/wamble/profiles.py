@@ -146,7 +146,9 @@ async def _wait(timeout: float | None) -> None:
 
 async def run_profile(args: argparse.Namespace) -> None:
     """Connect, subscribe to the chosen profile, and print decoded readings."""
-    client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+    client = await connect(
+        args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+    )
     if client is None:
         return
     try:

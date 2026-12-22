@@ -4,7 +4,8 @@ Decoding the fe95 advertisement is pure byte work, so it is tested against the
 real frame captured from a Xiaomi Scale S400 during the live assessment.
 """
 
-from wamble.exploits.adv_harvest import decode_mibeacon
+from wamble.common import resolve_target
+from wamble.exploits.adv_harvest import _matches, decode_mibeacon
 
 # The exact fe95 service-data captured live from "Xiaomi Scale S400 CEC9".
 REAL_FRAME = bytes.fromhex("1059d53b00c9ce63acea1c")
@@ -39,3 +40,15 @@ class TestDecodeMibeacon:
     def test_too_short_returns_none(self):
         assert decode_mibeacon(b"\x10\x59") is None
         assert decode_mibeacon(b"") is None
+
+
+def test_alias_resolves_before_advertisement_match(tmp_path, monkeypatch):
+    path = tmp_path / "targets.json"
+    path.write_text('{"scale": "Xiaomi Scale"}', encoding="utf-8")
+    monkeypatch.setenv("WAMBLE_TARGETS", str(path))
+    resolved = resolve_target("@scale")
+    assert resolved == "Xiaomi Scale"
+    device = type("D", (), {"address": "AA:BB", "name": "Xiaomi Scale S400"})()
+    adv = type("A", (), {"local_name": "Xiaomi Scale S400"})()
+    assert _matches(resolved, device, adv) is True
+    assert _matches("@scale", device, adv) is False

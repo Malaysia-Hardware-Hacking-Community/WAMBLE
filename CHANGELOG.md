@@ -1,11 +1,27 @@
 # Changelog
 
 All notable changes to WAMBLE are recorded here. The format is based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
-follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it starts
-tagging releases.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tagged
+releases currently run from `v0.1.1` through `v0.2.0`.
 
 ## [Unreleased]
+
+### Fixed
+
+- Cross-platform BLE and TUI parity: macOS CoreBluetooth UUID rotation in the
+  scan picker and learned-name cache, PowerShell scan picker, removal of
+  hardcoded CTF device defaults, identical `wamble-*` menus, macOS-only CTF
+  handle fallback, graceful Bluetooth-unavailable errors, pairing verification,
+  `@alias` support in advertisement harvest, TUI timeout prompts, Windows
+  capture-path and Git Bash venv detection, UTF-8 state files, and `--uncached`
+  for stale Windows GATT tables. Exploit `--authorized` / `--execute` gates are
+  unchanged and covered by regression tests.
+
+### Changed
+
+- WAMBLE is documented as a general-purpose BLE toolkit for Windows and macOS.
+  CTF use remains available as one optional workflow.
 
 ## [0.2.0] - 2026-10-08
 

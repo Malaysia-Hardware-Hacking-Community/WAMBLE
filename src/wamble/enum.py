@@ -97,6 +97,7 @@ async def main():  # noqa: C901
             args.device,
             args.scan_timeout,
             args.connect_timeout,
+            uncached=args.uncached,
         )
         if client is None:
             console.print("[red]Failed to connect.[/red]")
@@ -110,7 +111,11 @@ async def main():  # noqa: C901
             console.print(f"[bold]Device:[/bold] {identity}")
             # Cache it against this address so a later scan or watch can label an
             # otherwise "(unnamed)" row with what this enumeration found it to be.
-            remember_identity(client.address, identity)
+            remember_identity(
+                client.address,
+                identity,
+                advertised_name=client.name or "",
+            )
 
         # Number of active notify/indicate subscriptions. Defined up front so the
         # end-of-run wait loop can reference it whether or not --notify was given.

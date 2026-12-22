@@ -30,6 +30,7 @@ from rich.table import Table
 
 from wamble.common import (
     add_connection_args,
+    client_backend_kwargs,
     describe_gatt_error,
     find_characteristic,
     find_device,
@@ -73,7 +74,7 @@ def success_rate(successes: int, attempts: int) -> float:
 
 
 async def measure_connect(
-    device: Any, connect_timeout: float, samples: int
+    device: Any, connect_timeout: float, samples: int, *, uncached: bool = False
 ) -> tuple[list[float], int, int | None]:
     """Connect and disconnect *samples* times, timing each successful connect.
 
@@ -86,7 +87,7 @@ async def measure_connect(
     attempts = 0
     for _ in range(samples):
         attempts += 1
-        client = BleakClient(device)
+        client = BleakClient(device, **client_backend_kwargs(uncached=uncached))
         start = time.perf_counter()
         try:
             await client.connect(timeout=connect_timeout)
@@ -243,7 +244,9 @@ async def main() -> None:
     console.print(f"[green]Found {device.name!r} [{device.address}][/green]")
 
     console.print(f"[cyan]Timing {args.samples} connection(s)...[/cyan]")
-    durations, attempts, mtu = await measure_connect(device, args.connect_timeout, args.samples)
+    durations, attempts, mtu = await measure_connect(
+        device, args.connect_timeout, args.samples, uncached=args.uncached
+    )
     connect_stats = summarize_durations(durations)
 
     read_result: dict | None = None
@@ -252,7 +255,7 @@ async def main() -> None:
     # Throughput needs one live connection; only open it if there were any
     # successful connects and the user asked for a throughput measurement.
     if durations and (args.read_seconds > 0 or args.notify_seconds > 0):
-        client = BleakClient(device)
+        client = BleakClient(device, **client_backend_kwargs(uncached=args.uncached))
         try:
             await client.connect(timeout=args.connect_timeout)
             if args.read_seconds > 0:

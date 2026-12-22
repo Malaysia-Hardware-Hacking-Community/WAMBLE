@@ -212,6 +212,7 @@ async def main() -> None:
             args.device,
             args.scan_timeout,
             args.connect_timeout,
+            uncached=args.uncached,
         )
         if client is None:
             sys.exit(1)

@@ -109,7 +109,9 @@ async def _wait(timeout: float | None) -> None:
 
 async def run_log(args: argparse.Namespace) -> None:
     """Connect, subscribe, and log each notification until the timeout or Ctrl-C."""
-    client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+    client = await connect(
+        args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+    )
     if client is None:
         return
 

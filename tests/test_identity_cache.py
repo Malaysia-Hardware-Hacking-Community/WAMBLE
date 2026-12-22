@@ -70,6 +70,14 @@ class TestCacheRoundTrip:
         cache.write_text("{ not json")
         assert load_identities() == {}
 
+    def test_advertised_name_survives_address_rotation(self, cache):
+        remember_identity("OLD-UUID", "Polar H10", advertised_name="Polar H10")
+        assert learned_identity("NEW-UUID", "Polar H10") == "Polar H10"
+
+    def test_unnamed_device_cannot_survive_address_rotation(self, cache):
+        remember_identity("OLD-UUID", "Mystery Sensor")
+        assert learned_identity("NEW-UUID") == ""
+
 
 class TestDisplayNamePrecedence:
     def test_advertised_name_wins(self, cache):
@@ -97,3 +105,15 @@ class TestDisplayNamePrecedence:
         remember_identity("AA:BB:CC:DD:EE:FF", "Garmin Forerunner")
         adv = _adv(manufacturer_data={0x0075: b"\x01"})
         assert display_name(_device(), adv) == "Garmin Forerunner"
+
+    def test_learned_name_follows_advertised_name_after_uuid_rotation(self, cache):
+        remember_identity("OLD-UUID", "Polar H10", advertised_name="Polar Sense")
+        device = _device(address="NEW-UUID", name=None)
+        # No live advertised name: address miss, and nothing to key the fallback.
+        assert display_name(device, _adv()) == "(unnamed)"
+        # A later advertisement of the same stable name recovers the learned label
+        # only when the row would otherwise be unnamed; an advertised name still
+        # wins as the display label.
+        assert display_name(device, _adv(local_name="Polar Sense")) == "Polar Sense"
+        unnamed = _device(address="NEW-UUID", name=None)
+        assert learned_identity(unnamed.address, "Polar Sense") == "Polar H10"

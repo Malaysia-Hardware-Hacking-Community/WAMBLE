@@ -28,6 +28,9 @@ SCAN_SECONDS=8   # default scan duration for the picker
 
 if [[ -x "$HERE/.venv/bin/python" ]]; then
   PY="$HERE/.venv/bin/python"
+elif [[ -x "$HERE/.venv/Scripts/python.exe" ]]; then
+  # Git Bash on Windows: the venv interpreter lives under Scripts/, not bin/.
+  PY="$HERE/.venv/Scripts/python.exe"
 else
   PY="python3"
 fi
@@ -239,28 +242,34 @@ run_scan_to_cache(){ # $1 = seconds; progress + table shown on the tty
   IFS= read -r _ </dev/tty
 }
 
-# Emit "addr<TAB>rssi<TAB>name" per cached device, strongest signal first.
+# Emit "target<TAB>rssi<TAB>name" per cached device, strongest signal first.
+# target prefers a saved @alias or a unique advertised name, and falls back to
+# the address only when needed (macOS CoreBluetooth UUIDs rotate across reboots).
 # The name is resolved fresh on every call: the advertised name wins, otherwise
-# an identity a later `wamble-enum` learned for this address (read live from the
-# cache, so the list updates after you enumerate an unnamed device), otherwise
-# the derived vendor/beacon label captured at scan time.
+# an identity a later `wamble-enum` learned for this address or advertised name,
+# otherwise the derived vendor/beacon label captured at scan time.
 parse_scan_cache(){
   local f; f="$(latest_scan_file)"
   [[ -n $f && -s $f ]] || return 0
   "$PY" - "$f" <<'PYEOF'
 import json, sys
 try:
-    data = json.load(open(sys.argv[1]))
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception:
     sys.exit(0)
 try:
-    from wamble.common import learned_identity
+    from wamble.common import learned_identity, load_targets, preferred_scan_target
 except Exception:
-    def learned_identity(_addr):
+    def learned_identity(_addr, _name=""):
         return ""
+    def load_targets():
+        return {}
+    def preferred_scan_target(record, _records, _targets=None):
+        return str(record.get("address", "")).strip()
 devs = data.get("devices", []) or []
 devs.sort(key=lambda d: d.get("rssi") if d.get("rssi") is not None else -999,
           reverse=True)
+targets = load_targets()
 for d in devs:
     addr = str(d.get("address", "")).strip()
     if not addr:
@@ -273,9 +282,10 @@ for d in devs:
     if advertised and advertised != "(unnamed)":
         name = advertised
     else:
-        name = learned_identity(addr) or d.get("display") or "(unnamed)"
+        name = learned_identity(addr, advertised) or d.get("display") or "(unnamed)"
     name = name.replace("\t", " ").replace("\n", " ")
-    print(f"{addr}\t{rssi}\t{name}")
+    target = preferred_scan_target(d, devs, targets).replace("\t", " ").replace("\n", " ")
+    print(f"{target}\t{rssi}\t{name}")
 PYEOF
 }
 
@@ -286,7 +296,7 @@ pick_device(){ # echoes a device identifier, or nothing if cancelled
     while IFS=$'\t' read -r addr rssi name; do
       [[ -z $addr ]] && continue
       addrs+=("$addr")
-      printf -v lbl '%-28.28s %6s dBm  %.8s…' "$name" "$rssi" "$addr"
+      printf -v lbl '%-28.28s %6s dBm  %s' "$name" "$rssi" "$addr"
       labels+=("$lbl")
     done < <(parse_scan_cache)
 
@@ -313,7 +323,12 @@ need_device(){ pick_device; }
 
 # --- toolkit actions -------------------------------------------------------
 t_scan(){ banner; local s out; s="$(ask 'Scan seconds' '8')"; out="$(new_scan_file)"; run "$PY" -m wamble.scan -t "$s" --write-to "$out"; }
-t_watch(){ banner; local to; to="$(ask 'Timeout seconds (blank=until Ctrl-C)' '20')"; run "$PY" -m wamble.watch --timeout "$to"; }
+t_watch(){
+  banner
+  local to; to="$(ask 'Timeout seconds (blank = until Ctrl-C)')"
+  if [[ -n $to ]]; then run "$PY" -m wamble.watch --timeout "$to"
+  else run "$PY" -m wamble.watch; fi
+}
 t_enum(){ local d; d="$(need_device)"; [[ -z $d ]] && return; run "$PY" -m wamble.enum "$d" --readable; }
 t_cli(){ local d; d="$(need_device)"; [[ -z $d ]] && return; run "$PY" -m wamble.interactive "$d"; }
 t_find(){ local d u; d="$(need_device)"; [[ -z $d ]] && return; u="$(ask 'UUID substring')"; run "$PY" -m wamble.find "$d" "$u"; }
@@ -324,15 +339,85 @@ t_params(){ local d; d="$(need_device)"; [[ -z $d ]] && return; run "$PY" -m wam
 t_bench(){ local d; d="$(need_device)"; [[ -z $d ]] && return; run "$PY" -m wamble.bench "$d"; }
 t_range(){
   local d to; d="$(need_device)"; [[ -z $d ]] && return
-  to="$(ask 'Timeout seconds (blank=until Ctrl-C)' '30')"
+  to="$(ask 'Timeout seconds (blank = until Ctrl-C)')"
   if [[ -n $to ]]; then run "$PY" -m wamble.range "$d" --timeout "$to"
   else run "$PY" -m wamble.range "$d"; fi
 }
 t_pair(){
   local d c; d="$(need_device)"; [[ -z $d ]] && return
-  c="$(ask 'Encrypted char UUID to trigger pairing on macOS (blank = none)')"
+  c="$(ask 'Encrypted char UUID to trigger/verify pairing (blank = none)')"
   if [[ -n $c ]]; then run "$PY" -m wamble.pair "$d" --char "$c"
   else run "$PY" -m wamble.pair "$d"; fi
+}
+t_export(){
+  local d out; d="$(need_device)"; [[ -z $d ]] && return
+  out="$(ask 'Output JSON path (blank = stdout)')"
+  if [[ -n $out ]]; then run "$PY" -m wamble.export "$d" -o "$out"
+  else run "$PY" -m wamble.export "$d"; fi
+}
+t_export_diff(){
+  local old new
+  old="$(ask 'Old snapshot JSON')"
+  new="$(ask 'New snapshot JSON')"
+  [[ -z $old || -z $new ]] && return
+  run "$PY" -m wamble.export --diff "$old" "$new"
+}
+t_batch(){
+  local d script; d="$(need_device)"; [[ -z $d ]] && return
+  script="$(ask 'Command script path (or - for stdin)')"
+  [[ -z $script ]] && return
+  run "$PY" -m wamble.batch "$d" "$script"
+}
+t_profile(){
+  local d p to
+  d="$(need_device)"; [[ -z $d ]] && return
+  p="$(ask 'Profile heart-rate|thermometer|csc (blank = auto)')"
+  to="$(ask 'Timeout seconds (blank = until Ctrl-C)')"
+  local args=("$PY" -m wamble.profiles "$d")
+  [[ -n $p ]] && args+=(-p "$p")
+  [[ -n $to ]] && args+=(--timeout "$to")
+  run "${args[@]}"
+}
+t_adv_log(){
+  local out to name
+  out="$(ask 'CSV output path (blank = stdout)')"
+  to="$(ask 'Timeout seconds (blank = until Ctrl-C)')"
+  name="$(ask 'Name substring filter (blank = all)')"
+  local args=("$PY" -m wamble.adv_log)
+  [[ -n $out ]] && args+=(-o "$out")
+  [[ -n $to ]] && args+=(--timeout "$to")
+  [[ -n $name ]] && args+=(-n "$name")
+  run "${args[@]}"
+}
+t_notify_log(){
+  local d out to ch
+  d="$(need_device)"; [[ -z $d ]] && return
+  out="$(ask 'CSV output path (blank = stdout)')"
+  ch="$(ask 'Characteristic UUID/handle (blank = all notify/indicate)')"
+  to="$(ask 'Timeout seconds (blank = until Ctrl-C)')"
+  local args=("$PY" -m wamble.notify_log "$d")
+  [[ -n $out ]] && args+=(-o "$out")
+  [[ -n $ch ]] && args+=(-c "$ch")
+  [[ -n $to ]] && args+=(--timeout "$to")
+  run "${args[@]}"
+}
+t_targets(){
+  menu "Saved target aliases (wamble-targets)" \
+    "List aliases" \
+    "Add / update alias" \
+    "Remove alias" \
+    "Show profiles file path" \
+    "← Back"
+  case $REPLY_INDEX in
+    0) run "$PY" -m wamble.targets list;;
+    1) local name ident
+       name="$(ask 'Alias (without @)')"; ident="$(ask 'Name substring or address')"
+       [[ -n $name && -n $ident ]] && run "$PY" -m wamble.targets add "$name" "$ident";;
+    2) local name; name="$(ask 'Alias to remove')"
+       [[ -n $name ]] && run "$PY" -m wamble.targets remove "$name";;
+    3) run "$PY" -m wamble.targets path;;
+    *) return;;
+  esac
 }
 
 # Delete the saved scan JSONs from scans/. The device picker rescans on demand,
@@ -361,26 +446,34 @@ t_clear_scans(){
 toolkit_menu(){
   while true; do
     menu "BLE Toolkit (gatttool/BlueZ-style, read-oriented)" \
-      "Scan advertisements        (scan_ble)" \
-      "Watch advertisements live  (watch_ble)" \
-      "Enumerate GATT + reads     (enum_ble)" \
-      "Interactive GATT client    (gatt_cli)" \
-      "Find UUID                  (gatt_find)" \
-      "Battery level              (gatt_battery)" \
-      "Device information         (read_device_info)" \
-      "ATT MTU                    (gatt_mtu)" \
-      "Connection params (--get)  (gatt_params)" \
-      "Connection benchmark       (bench)" \
-      "Signal / range monitor     (range)" \
-      "Pair / unpair              (pair)" \
+      "Scan advertisements        (wamble-scan)" \
+      "Watch advertisements live  (wamble-watch)" \
+      "Log advertisements         (wamble-adv-log)" \
+      "Enumerate GATT + reads     (wamble-enum)" \
+      "Interactive GATT client    (wamble-gatt)" \
+      "Batch GATT commands        (wamble-batch)" \
+      "Find UUID                  (wamble-find)" \
+      "Battery level              (wamble-battery)" \
+      "Device information         (wamble-device-info)" \
+      "Read SIG profile           (wamble-profile)" \
+      "ATT MTU                    (wamble-mtu)" \
+      "Connection params (--get)  (wamble-params)" \
+      "Export GATT snapshot       (wamble-export)" \
+      "Diff GATT snapshots        (wamble-export --diff)" \
+      "Connection benchmark       (wamble-bench)" \
+      "Signal / range monitor     (wamble-range)" \
+      "Log notifications          (wamble-notify-log)" \
+      "Pair / unpair              (wamble-pair)" \
+      "Manage target aliases      (wamble-targets)" \
       "Delete saved scans         (clear scans/)" \
       "← Back"
     case $REPLY_INDEX in
-      0) t_scan;; 1) t_watch;; 2) t_enum;; 3) t_cli;; 4) t_find;;
-      5) t_batt;; 6) t_info;; 7) t_mtu;; 8) t_params;;
-      9) t_bench;; 10) t_range;; 11) t_pair;;
-      12) t_clear_scans;;
-      13|-1) return;;
+      0) t_scan;; 1) t_watch;; 2) t_adv_log;; 3) t_enum;; 4) t_cli;;
+      5) t_batch;; 6) t_find;; 7) t_batt;; 8) t_info;; 9) t_profile;;
+      10) t_mtu;; 11) t_params;; 12) t_export;; 13) t_export_diff;;
+      14) t_bench;; 15) t_range;; 16) t_notify_log;; 17) t_pair;;
+      18) t_targets;; 19) t_clear_scans;;
+      20|-1) return;;
     esac
   done
 }
@@ -478,7 +571,7 @@ exploit_menu(){
 # --- BLE CTF client (gatttool-style handle I/O) ----------------------------
 ctf_menu(){
   banner
-  local dev; dev="$(ask 'CTF device name/address' 'M0DUL0CTF')"
+  local dev; dev="$(need_device)"
   [[ -z $dev ]] && return
   local C=("$PY" -m wamble.ctf -b "$dev")
   while true; do

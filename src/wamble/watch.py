@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.live import Live
 from rich.table import Table
 
-from wamble.common import short_uuid, uuid_name
+from wamble.common import exit_if_bluetooth_unavailable, short_uuid, uuid_name
 from wamble.identify import decode_manufacturer, display_name
 
 console = Console()
@@ -102,11 +102,15 @@ async def main() -> None:
     ):
         # `async with scanner` stops the scanner on exit (including on Ctrl-C
         # cancellation), so there is no separate stop() to keep in sync.
-        async with scanner:
-            if args.timeout is None:
-                await asyncio.Event().wait()  # until cancelled
-            else:
-                await asyncio.sleep(args.timeout)
+        try:
+            async with scanner:
+                if args.timeout is None:
+                    await asyncio.Event().wait()  # until cancelled
+                else:
+                    await asyncio.sleep(args.timeout)
+        except Exception as exc:
+            exit_if_bluetooth_unavailable(exc)
+            raise
 
     if latest:
         console.print(f"[dim]{len(latest)} device(s) seen.[/dim]")

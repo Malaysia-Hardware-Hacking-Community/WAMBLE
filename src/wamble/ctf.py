@@ -29,12 +29,13 @@ blocked by CoreBluetooth itself and need a Linux/BlueZ host with gatttool/btmgmt
 Flags whose characteristics have a real notify+CCCD setup (0xff0c/0e/0f/11,
 i.e. flags 11-14) work fine. See the README for the full breakdown.
 
-Default target name is the CTF device ("M0DUL0CTF"); override with -b/--device
-(a name substring or a CoreBluetooth address).
+The target is required: pass -b/--device as a name substring, address, or
+``@alias``. There is no hardcoded default device.
 """
 
 import argparse
 import asyncio
+import sys
 
 from wamble.common import (
     add_connection_args,
@@ -46,7 +47,6 @@ from wamble.common import (
 )
 from wamble.gatt import as_handle, read_target, resolve_target
 
-DEFAULT_DEVICE = "M0DUL0CTF"
 SCORE_HANDLE = "0x002a"
 SUBMIT_HANDLE = "0x002c"
 FLAG16_REQUIRED_MTU = 444
@@ -67,9 +67,13 @@ def _resolve(client, handle_or_uuid: str):
     live device: ff01 is 0x29 here vs 0x2a there). So when a handle does not
     resolve, retry one lower, letting the walkthrough's value handles work
     verbatim. UUID addressing (``ff01`` …) is unaffected and always works.
+
+    The ``handle - 1`` fallback is macOS-only. Windows WinRT exposes real GATT
+    handles, so a miss there must stay a miss rather than silently resolving
+    to the adjacent attribute (including on writes).
     """
     target = resolve_target(client, handle_or_uuid)
-    if target is None:
+    if target is None and sys.platform == "darwin":
         h = as_handle(str(handle_or_uuid).strip())
         if h is not None and h > 0:
             shifted = resolve_target(client, str(h - 1))
@@ -182,8 +186,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "-b",
         "--device",
-        default=DEFAULT_DEVICE,
-        help=f"Device name/address (default: {DEFAULT_DEVICE})",
+        required=True,
+        help="Device name, address, or @alias",
     )
     add_connection_args(p)
     sub = p.add_subparsers(dest="op", required=True)
@@ -228,7 +232,9 @@ async def main() -> None:
     args = build_parser().parse_args()
 
     # 'enum'/'mtu'/'score' and the rest all need a connection.
-    client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+    client = await connect(
+        args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+    )
     if client is None:
         console.print("[red]Failed to connect.[/red]")
         return
