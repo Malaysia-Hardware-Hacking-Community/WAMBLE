@@ -417,6 +417,21 @@ def _descriptor_map(tree: dict) -> dict[tuple, dict]:
     return out
 
 
+def _sort_key(value):
+    """Sort diff keys even when a handle is missing (``None`` vs ``int``)."""
+    if isinstance(value, tuple):
+        return tuple(_sort_key(part) for part in value)
+    if value is None:
+        return (0, "")
+    if isinstance(value, int):
+        return (1, value)
+    return (2, str(value))
+
+
+def _sorted_diff_keys(keys) -> list:
+    return sorted(keys, key=_sort_key)
+
+
 def diff_trees(old: dict, new: dict) -> dict:
     """Compare two GATT snapshots and return a structured diff.
 
@@ -474,12 +489,12 @@ def diff_trees(old: dict, new: dict) -> dict:
             )
 
     return {
-        "services_added": sorted(new_svcs - old_svcs),
-        "services_removed": sorted(old_svcs - new_svcs),
-        "characteristics_added": sorted(new_chars.keys() - old_chars.keys()),
-        "characteristics_removed": sorted(old_chars.keys() - new_chars.keys()),
-        "descriptors_added": sorted(set(new_descs) - set(old_descs)),
-        "descriptors_removed": sorted(set(old_descs) - set(new_descs)),
+        "services_added": _sorted_diff_keys(new_svcs - old_svcs),
+        "services_removed": _sorted_diff_keys(old_svcs - new_svcs),
+        "characteristics_added": _sorted_diff_keys(new_chars.keys() - old_chars.keys()),
+        "characteristics_removed": _sorted_diff_keys(old_chars.keys() - new_chars.keys()),
+        "descriptors_added": _sorted_diff_keys(set(new_descs) - set(old_descs)),
+        "descriptors_removed": _sorted_diff_keys(set(old_descs) - set(new_descs)),
         "properties_changed": properties_changed,
         "values_changed": values_changed,
         "descriptor_values_changed": descriptor_values_changed,

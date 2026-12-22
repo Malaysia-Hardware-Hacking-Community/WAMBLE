@@ -13,6 +13,50 @@ from wamble.analyze import (
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
+def test_rejects_arbitrary_json_dicts(tmp_path):
+    path = tmp_path / "notes.json"
+    path.write_text('{"foo": 1, "bar": [2, 3]}', encoding="utf-8")
+    try:
+        detect_format(path)
+    except ValueError as exc:
+        assert "not a scan" in str(exc)
+    else:
+        raise AssertionError("arbitrary JSON must not be treated as a GATT export")
+
+
+def test_markdown_output_creates_parent_directory(tmp_path, monkeypatch, capsys):
+    import asyncio
+    import sys
+
+    from wamble.analyze import main
+
+    out = tmp_path / "nested" / "report.md"
+    monkeypatch.setattr(sys, "argv", ["analyze", str(FIXTURES / "adv-log.csv"), "-o", str(out)])
+    asyncio.run(main())
+    assert out.is_file()
+    assert "read-only" in out.read_text(encoding="utf-8")
+    capsys.readouterr()
+
+
+def test_markdown_output_oserror_exits_nonzero(tmp_path, monkeypatch, capsys):
+    import asyncio
+    import sys
+
+    import pytest
+
+    from wamble.analyze import main
+
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x", encoding="utf-8")
+    out = blocker / "report.md"
+    monkeypatch.setattr(sys, "argv", ["analyze", str(FIXTURES / "adv-log.csv"), "-o", str(out)])
+    with pytest.raises(SystemExit) as caught:
+        asyncio.run(main())
+    assert caught.value.code == 1
+    err = capsys.readouterr()
+    assert "Could not write" in (err.out + err.err)
+
+
 def test_detects_fixture_formats():
     assert detect_format(FIXTURES / "adv-log.csv") == "adv-log"
     assert detect_format(FIXTURES / "notify-log.csv") == "notify-log"

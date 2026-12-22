@@ -405,7 +405,7 @@ def exploit_action(session: Session, key: str, gated: bool) -> None:
         return
     if key == "deface":
         restore = Confirm.ask("Restore original name instead of defacing?", default=False)
-        args = [device, "--authorized"]
+        args = [device, "--authorized", *flags]
         if restore:
             args.append("--restore")
         run_module(module, args)
@@ -413,11 +413,11 @@ def exploit_action(session: Session, key: str, gated: bool) -> None:
     if key == "persistence":
         phase = ask("Phase arm|verify", "arm")
         if phase == "verify":
-            run_module(module, ["verify", device, "--authorized"])
+            run_module(module, ["verify", device, "--authorized", *flags])
             return
         value = ask("Value to persist, hex (known-valid!)")
         if value:
-            run_module(module, ["arm", device, "--authorized", "--write", value])
+            run_module(module, ["arm", device, "--authorized", "--write", value, *flags])
         return
     if key == "fuzz":
         execute = Confirm.ask("Execute writes? (No = dry run)", default=False)
@@ -426,17 +426,17 @@ def exploit_action(session: Session, key: str, gated: bool) -> None:
             # --execute without --authorized is refused by gatt_fuzz itself;
             # the TUI already required authorization above.
             args += ["--authorized", "--execute"]
-        run_module(module, args)
+        run_module(module, [*args, *flags])
         return
     if key == "notify":
         seconds = ask("Capture seconds", "12")
-        run_module(module, [device, "--duration", seconds or "12"])
+        run_module(module, [device, "--duration", seconds or "12", *flags])
         return
     if key == "adv":
         seconds = ask("Listen seconds", "25")
         run_module(module, [device, "--timeout", seconds or "25"])
         return
-    run_module(module, [device])
+    run_module(module, [device, *flags])
 
 
 def targets_menu() -> None:

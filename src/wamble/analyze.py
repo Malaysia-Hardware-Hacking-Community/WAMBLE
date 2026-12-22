@@ -98,6 +98,19 @@ def detect_format(path: Path) -> str:
     raise ValueError(f"Unrecognised file format: {path}")
 
 
+def _looks_like_wamble_export(data: dict) -> bool:
+    """True when *data* is a WAMBLE GATT snapshot rather than an arbitrary dict."""
+    if data.get("format") == "wamble":
+        return True
+    services = data.get("services")
+    if not isinstance(services, list):
+        return False
+    if not services:
+        return "device" in data
+    first = services[0]
+    return isinstance(first, dict) and "characteristics" in first
+
+
 def _detect_json_format(stripped: str) -> str:
     if stripped[0] == "[":
         return "scan-json"
@@ -116,7 +129,11 @@ def _detect_json_format(stripped: str) -> str:
     if "devices" in data:
         return "scan-json"
     kind = detect_profile_format(data)
-    return "whad-profile" if kind == "whad" else "wamble-export"
+    if kind == "whad":
+        return "whad-profile"
+    if _looks_like_wamble_export(data):
+        return "wamble-export"
+    raise ValueError("JSON object is not a scan, WAMBLE export, or WHAD profile")
 
 
 def _read_csv(path: Path) -> list[dict[str, str]]:
@@ -596,9 +613,15 @@ async def main() -> None:
     else:
         render_terminal(report)
     if args.output:
-        Path(args.output).write_text(render_markdown(report), encoding="utf-8")
+        out_path = Path(args.output)
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(render_markdown(report), encoding="utf-8")
+        except OSError as exc:
+            err.print(f"[red]Could not write {out_path}: {exc}[/red]")
+            sys.exit(1)
         status = err if args.json else console
-        status.print(f"[green]Wrote {args.output}[/green]")
+        status.print(f"[green]Wrote {out_path}[/green]")
 
 
 if __name__ == "__main__":

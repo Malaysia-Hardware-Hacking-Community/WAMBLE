@@ -159,6 +159,53 @@ def test_whad_round_trip_diff_is_platform_independent(monkeypatch):
     assert diff_is_empty(diff_trees(wamble, wamble_to_whad(wamble)))
 
 
+def test_diff_sorts_mixed_none_and_int_handles():
+    svc = "0000180f-0000-1000-8000-00805f9b34fb"
+    char = "00002a19-0000-1000-8000-00805f9b34fb"
+    desc = "00002902-0000-1000-8000-00805f9b34fb"
+    old = {
+        "format": "wamble",
+        "services": [
+            {
+                "uuid": svc,
+                "characteristics": [
+                    {
+                        "uuid": char,
+                        "handle": None,
+                        "properties": ["read"],
+                        "descriptors": [{"uuid": desc, "handle": None}],
+                    },
+                    {
+                        "uuid": char,
+                        "handle": 28,
+                        "properties": ["read"],
+                        "descriptors": [{"uuid": desc, "handle": 29}],
+                    },
+                ],
+            }
+        ],
+    }
+    new = {
+        "format": "wamble",
+        "services": [
+            {
+                "uuid": svc,
+                "characteristics": [
+                    {
+                        "uuid": char,
+                        "handle": 18,
+                        "properties": ["read"],
+                        "descriptors": [{"uuid": desc, "handle": 19}],
+                    }
+                ],
+            }
+        ],
+    }
+    diff = diff_trees(old, new)
+    assert diff["characteristics_removed"]
+    assert diff["descriptors_removed"]
+
+
 def test_duplicate_characteristic_uuids_do_not_collapse():
     svc = "0000180f-0000-1000-8000-00805f9b34fb"
     char = "00002a19-0000-1000-8000-00805f9b34fb"

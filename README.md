@@ -345,9 +345,15 @@ handle, integer `properties`, `security`, `value {handle, uuid, data}`,
 than a public or random BLE address. `--show` auto-detects either schema.
 `--convert FILE --format wamble|whad` rewrites a saved profile offline. The
 diff normalises short WHAD UUIDs and keeps duplicate characteristic UUIDs
-distinct by handle. It reports services and characteristics added or removed,
+distinct by occurrence. It reports services and characteristics added or removed,
 descriptors added or removed, characteristic properties that changed, and
 values when both snapshots recorded them.
+
+On macOS, CoreBluetooth does not expose real ATT handles, so WHAD handle fields
+are bleak's synthesized handles. Prefer UUIDs when comparing a macOS export
+with a sniffer or a Windows export. Raw `adv_data` / `scan_rsp` stay empty
+because neither CoreBluetooth nor WinRT hands applications the HCI advertising
+payload WHAD captures from a radio.
 
 ### Offline analysis
 
@@ -361,12 +367,6 @@ wamble analyze adv.csv
 wamble analyze notify.csv --json
 wamble analyze snapshot.json -o analysis.md
 ```
-
-On macOS, CoreBluetooth does not expose real ATT handles, so WHAD handle fields
-are bleak's synthesized handles. Prefer UUIDs when comparing a macOS export
-with a sniffer or a Windows export. Raw `adv_data` / `scan_rsp` stay empty
-because neither CoreBluetooth nor WinRT hands applications the HCI advertising
-payload WHAD captures from a radio.
 
 ### Benchmarking
 
