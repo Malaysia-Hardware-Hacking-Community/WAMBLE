@@ -376,44 +376,44 @@ def dump_tree(tree: dict) -> str:
     return json.dumps(tree, indent=2)
 
 
-def _disambiguated_key(base: tuple, handle: Any, seen: dict[tuple, int], used: set) -> tuple:
-    """Key *base* by handle when present, otherwise by occurrence index."""
+def _occurrence_key(base: tuple, seen: dict[tuple, int]) -> tuple:
+    """Disambiguate repeated UUIDs by occurrence index.
+
+    Handles are not part of the key: WHAD conversion rewrites ATT handles
+    (especially on macOS, where CoreBluetooth synthesizes them), and a
+    WAMBLE-vs-WHAD diff of the same snapshot must still match.
+    """
     occ = seen.get(base, 0)
     seen[base] = occ + 1
-    key = (*base, handle if handle is not None else occ)
-    if key in used:
-        key = (*base, handle, occ)
-    used.add(key)
-    return key
+    return (*base, occ)
 
 
 def _char_map(tree: dict) -> dict[tuple, dict]:
-    """Map (service uuid, characteristic uuid, handle/occurrence) -> entry."""
+    """Map (service uuid, characteristic uuid, occurrence) -> entry."""
     out: dict[tuple, dict] = {}
     seen: dict[tuple, int] = {}
-    used: set = set()
     for svc in tree.get("services", []):
         svc_uuid = canonical_uuid(svc.get("uuid"))
         for char in svc.get("characteristics", []):
             base = (svc_uuid, canonical_uuid(char.get("uuid")))
-            key = _disambiguated_key(base, char.get("handle"), seen, used)
-            out[key] = char
+            out[_occurrence_key(base, seen)] = char
     return out
 
 
 def _descriptor_map(tree: dict) -> dict[tuple, dict]:
     out: dict[tuple, dict] = {}
     seen: dict[tuple, int] = {}
-    used: set = set()
+    char_seen: dict[tuple, int] = {}
     for svc in tree.get("services", []):
         svc_uuid = canonical_uuid(svc.get("uuid"))
         for char in svc.get("characteristics", []):
             char_uuid = canonical_uuid(char.get("uuid"))
-            char_handle = char.get("handle")
+            char_base = (svc_uuid, char_uuid)
+            char_occ = char_seen.get(char_base, 0)
+            char_seen[char_base] = char_occ + 1
             for desc in char.get("descriptors", []):
-                base = (svc_uuid, char_uuid, canonical_uuid(desc.get("uuid")), char_handle)
-                key = _disambiguated_key(base, desc.get("handle"), seen, used)
-                out[key] = desc
+                base = (svc_uuid, char_uuid, canonical_uuid(desc.get("uuid")), char_occ)
+                out[_occurrence_key(base, seen)] = desc
     return out
 
 

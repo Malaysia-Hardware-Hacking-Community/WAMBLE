@@ -134,6 +134,31 @@ def test_whad_short_uuids_diff_cleanly_against_wamble():
     assert diff_is_empty(diff_trees(wamble, whad))
 
 
+def test_whad_round_trip_diff_is_platform_independent(monkeypatch):
+    wamble = {
+        "format": "wamble",
+        "device": {"name": "HR", "address": "AA"},
+        "services": [
+            {
+                "uuid": "0000180f-0000-1000-8000-00805f9b34fb",
+                "handle": 16,
+                "characteristics": [
+                    {
+                        "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+                        "handle": 18,
+                        "properties": ["read", "notify"],
+                        "descriptors": [],
+                    }
+                ],
+            }
+        ],
+    }
+    monkeypatch.setattr("wamble.export.sys.platform", "darwin")
+    assert diff_is_empty(diff_trees(wamble, wamble_to_whad(wamble)))
+    monkeypatch.setattr("wamble.export.sys.platform", "win32")
+    assert diff_is_empty(diff_trees(wamble, wamble_to_whad(wamble)))
+
+
 def test_duplicate_characteristic_uuids_do_not_collapse():
     svc = "0000180f-0000-1000-8000-00805f9b34fb"
     char = "00002a19-0000-1000-8000-00805f9b34fb"
