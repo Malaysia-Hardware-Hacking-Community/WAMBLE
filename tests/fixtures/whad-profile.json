@@ -1,0 +1,30 @@
+{
+  "services": [
+    {
+      "uuid": "180F",
+      "type_uuid": "2800",
+      "start_handle": 16,
+      "end_handle": 19,
+      "characteristics": [
+        {
+          "handle": 17,
+          "uuid": "2803",
+          "properties": 18,
+          "security": 0,
+          "value": {
+            "handle": 18,
+            "uuid": "2A19",
+            "data": "64"
+          },
+          "descriptors": []
+        }
+      ]
+    }
+  ],
+  "devinfo": {
+    "bd_addr": "AA:BB:CC:DD:EE:FF",
+    "addr_type": 0,
+    "adv_data": "",
+    "scan_rsp": ""
+  }
+}

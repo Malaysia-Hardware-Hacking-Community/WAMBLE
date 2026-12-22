@@ -3,25 +3,34 @@
 All notable changes to WAMBLE are recorded here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tagged
-releases currently run from `v0.1.1` through `v0.2.0`.
+releases currently run from `v0.1.1` through `v0.3.0`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+Post-`v0.2.0` toolkit: cross-platform TUI/CLI, WHAD-style GATT shell, QA
+fixes, and an offline read-only analyzer. See `docs/ROADMAP.md`.
+
 ### Added
 
-- Root `wamble` CLI with `wamble tui`, `wamble doctor`, `wamble report`, and
-  `wamble exploit <name>` (exploit `--authorized` / `--execute` gates unchanged).
+- Root `wamble` CLI with `wamble tui`, `wamble doctor`, `wamble report`,
+  `wamble analyze`, and `wamble exploit <name>` (exploit `--authorized` /
+  `--execute` gates unchanged).
 - Cross-platform Python `rich` TUI with the same tools, scan-cache picker, and
   `--uncached` option as the shell launchers.
 - WHAD-style interactive GATT shell: ASCII write payloads, descriptor read/write,
-  MTU-chunked long writes, read offsets, in-shell `profile`, `--log`, and tab
-  completion that keeps macOS Ctrl-C safe.
-- WHAD profile JSON export/show/diff, including value comparison.
+  MTU-chunked long writes, read offsets, in-shell `profile [FILE] [--whad]`,
+  `--log` transcripts, and tab completion that keeps macOS Ctrl-C safe.
+- WHAD profile JSON export/show/diff, including value comparison, UUID
+  normalisation, and `wamble export --convert FILE --format wamble|whad`.
 - Batch `set`/`env`/`$VAR`, `--stop-on-error`, `--delay`, and non-zero exit on
   failure. `scan --json`, `enum --json`, and `connect --retries`.
 - Full Bluetooth SIG company-ID table, Eddystone UID/TLM decoding, a read-only
   combined assessment report, and `scripts/hardware_smoke_test.py`.
 - Per-user exploit captures directory with `$WAMBLE_CAPTURES` override.
+- Offline `wamble analyze` / `wamble-analyze` for advertisement logs,
+  notification logs, scan JSON, and WAMBLE/WHAD GATT snapshots.
 
 ### Fixed
 
@@ -33,6 +42,20 @@ releases currently run from `v0.1.1` through `v0.2.0`.
   capture-path and Git Bash venv detection, UTF-8 state files, and `--uncached`
   for stale Windows GATT tables. Exploit `--authorized` / `--execute` gates are
   unchanged and covered by regression tests.
+- Assessment reports now fill identity from Device Information and saved scans.
+- `wamble-batch` exits non-zero on GATT errors and invalid commands.
+- Replay `--from-capture` resolves bare filenames under the per-user captures
+  directory; the TUI forwards `--uncached` and keeps the authorization prompt.
+- TUI `--uncached` prompt is Windows-only and can clear a CLI-supplied flag;
+  targets add/remove are available from the TUI.
+- `wamble doctor` exits 1 when the adapter scan fails and counts unique devices.
+- WHAD/WAMBLE diffs normalise short UUIDs and keep duplicate characteristic
+  UUIDs distinct; macOS WHAD `addr_type` is left unset when unknown.
+- The macOS GATT line reader consumes ANSI escape sequences; `--log` records
+  commands and output.
+- Identity cache no longer stores `name:<address-or-uuid>` fallbacks; unused
+  test helpers and a dead learned-name argument were removed; `watch` reports
+  Bluetooth-unavailable errors outside the live display.
 
 ### Changed
 

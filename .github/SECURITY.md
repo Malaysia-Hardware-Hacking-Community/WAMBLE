@@ -43,6 +43,6 @@ report. Those belong with the device vendor through coordinated disclosure.
 
 ## Supported versions
 
-Tagged releases currently run from `v0.1.1` through `v0.2.0`. Security fixes
-land on the default branch and in the latest tag, so running `v0.2.0` or the
+Tagged releases currently run from `v0.1.1` through `v0.3.0`. Security fixes
+land on the default branch and in the latest tag, so running `v0.3.0` or the
 latest commit is the best way to stay current.

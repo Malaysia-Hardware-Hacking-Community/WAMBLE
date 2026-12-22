@@ -294,7 +294,7 @@ for d in devs:
     if advertised and advertised != "(unnamed)":
         name = advertised
     else:
-        name = learned_identity(addr, advertised) or d.get("display") or "(unnamed)"
+        name = learned_identity(addr) or d.get("display") or "(unnamed)"
     name = name.replace("\t", " ").replace("\n", " ")
     target = preferred_scan_target(d, devs, targets).replace("\t", " ").replace("\n", " ")
     print(f"{target}\t{rssi}\t{name}")
@@ -413,6 +413,14 @@ t_notify_log(){
   [[ -n $to ]] && args+=(--timeout "$to")
   run "${args[@]}"
 }
+t_analyze(){
+  local path out
+  path="$(ask 'Log or snapshot file to analyze')"
+  [[ -z $path ]] && return
+  out="$(ask 'Markdown output path (blank = terminal summary)')"
+  if [[ -n $out ]]; then run "$PY" -m wamble.analyze "$path" -o "$out"
+  else run "$PY" -m wamble.analyze "$path"; fi
+}
 t_targets(){
   menu "Saved target aliases (wamble-targets)" \
     "List aliases" \
@@ -477,6 +485,7 @@ toolkit_menu(){
       "Log notifications          (wamble-notify-log)" \
       "Pair / unpair              (wamble-pair)" \
       "Manage target aliases      (wamble-targets)" \
+      "Analyze logs/snapshots     (wamble-analyze)" \
       "Delete saved scans         (clear scans/)" \
       "← Back"
     case $REPLY_INDEX in
@@ -484,8 +493,8 @@ toolkit_menu(){
       5) t_batch;; 6) t_find;; 7) t_batt;; 8) t_info;; 9) t_profile;;
       10) t_mtu;; 11) t_params;; 12) t_export;; 13) t_export_diff;;
       14) t_bench;; 15) t_range;; 16) t_notify_log;; 17) t_pair;;
-      18) t_targets;; 19) t_clear_scans;;
-      20|-1) return;;
+      18) t_targets;; 19) t_analyze;; 20) t_clear_scans;;
+      21|-1) return;;
     esac
   done
 }

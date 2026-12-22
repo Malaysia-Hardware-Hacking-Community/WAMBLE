@@ -3,7 +3,7 @@
 Installing the project (``pip install .``) exposes each tool as a ``wamble-*``
 command, so ``wamble-scan`` runs the same code as ``python -m wamble.scan``.
 The root ``wamble`` command dispatches to those same tools, plus ``wamble tui``,
-``wamble doctor``, ``wamble report``, and ``wamble exploit <name>``.
+``wamble doctor``, ``wamble report``, ``wamble analyze``, and ``wamble exploit <name>``.
 
 These thin wrappers only adapt each tool's asynchronous ``main()`` to a
 synchronous console entry point and give Ctrl-C the same clean exit the tools
@@ -48,6 +48,7 @@ _TOOL_ALIASES = {
     "notify_log": "notify_log",
     "targets": "targets",
     "report": "report",
+    "analyze": "analyze",
 }
 
 #: ``wamble exploit <name>`` aliases. Write PoCs keep their own --authorized /
@@ -216,6 +217,12 @@ def report() -> None:
     _run(main)
 
 
+def analyze() -> None:
+    from wamble.analyze import main
+
+    _run(main)
+
+
 def doctor() -> None:
     from wamble.doctor import main
 
@@ -237,12 +244,13 @@ def _print_root_help() -> None:
         "  wamble tui              launch the menu TUI\n"
         "  wamble doctor           preflight OS, libraries, adapter, and file paths\n"
         "  wamble report DEVICE    read-only combined assessment report\n"
+        "  wamble analyze FILE     offline read-only analysis of logs and snapshots\n"
         "  wamble <tool> [args]    run a toolkit command (scan, enum, gatt, ...)\n"
         "  wamble exploit <name>   run an authorized exploit PoC (gates unchanged)\n"
         "\n"
         "Tools: scan, watch, enum, gatt, find, battery, device-info, mtu, params,\n"
         "       ctf, export, bench, range, pair, batch, profile, adv-log,\n"
-        "       notify-log, targets, report\n"
+        "       notify-log, targets, report, analyze\n"
         "Exploits: recon, posture, notify, adv, led, replay, persistence, deface, fuzz\n"
         "\n"
         "Each tool also remains available as wamble-<tool>. Pass --help after a\n"

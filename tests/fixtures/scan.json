@@ -1,0 +1,33 @@
+{
+  "timestamp": "2026-12-22T10:00:00+00:00",
+  "timeout": 8,
+  "device_count": 2,
+  "os": "darwin",
+  "address_kind": "corebluetooth-uuid",
+  "devices": [
+    {
+      "address": "11111111-2222-3333-4444-555555555555",
+      "name": "Watch",
+      "display": "Watch",
+      "rssi": -48,
+      "local_name": "Watch",
+      "service_uuids": ["180d"],
+      "manufacturer_data": "0x004C: 10 05",
+      "service_data": {},
+      "os": "darwin",
+      "address_kind": "corebluetooth-uuid"
+    },
+    {
+      "address": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      "name": "Watch",
+      "display": "Watch",
+      "rssi": -60,
+      "local_name": "Watch",
+      "service_uuids": ["180d"],
+      "manufacturer_data": "0x004C: 10 05",
+      "service_data": {},
+      "os": "darwin",
+      "address_kind": "corebluetooth-uuid"
+    }
+  ]
+}

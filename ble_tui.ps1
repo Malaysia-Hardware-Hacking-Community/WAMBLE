@@ -256,7 +256,7 @@ for d in devs:
     if advertised and advertised != "(unnamed)":
         name = advertised
     else:
-        name = learned_identity(addr, advertised) or d.get("display") or "(unnamed)"
+        name = learned_identity(addr) or d.get("display") or "(unnamed)"
     name = name.replace("\t", " ").replace("\n", " ")
     target = preferred_scan_target(d, devs, targets).replace("\t", " ").replace("\n", " ")
     print(f"{target}\t{rssi}\t{name}")
@@ -295,7 +295,7 @@ function Resolve-CapturePath([string]$cap) {
     if (Test-Path -LiteralPath $cap) { return $cap }
     $under = Join-Path $Captures $cap
     if (Test-Path -LiteralPath $under) { return $under }
-    return $under
+    return $cap
 }
 
 # Map a tool to its module: toolkit tools are wamble.<name>, exploits are
@@ -407,6 +407,7 @@ function Show-ToolkitMenu {
             'Log notifications          (wamble-notify-log)',
             'Pair / unpair              (wamble-pair)',
             'Manage target aliases      (wamble-targets)',
+            'Analyze logs/snapshots     (wamble-analyze)',
             'Delete saved scans         (clear scans/)',
             'Back')
         switch ($i) {
@@ -429,7 +430,15 @@ function Show-ToolkitMenu {
             16 { Show-NotifyLog }
             17 { $d = Get-Device; if ($d) { $c = Ask 'Encrypted char UUID to trigger/verify pairing (blank = none)'; if ($c) { Invoke-Tool @((Tool 'pair'), $d, '--char', $c) } else { Invoke-Tool @((Tool 'pair'), $d) } } }
             18 { Show-TargetsMenu }
-            19 { Clear-Scans }
+            19 {
+                $path = Ask 'Log or snapshot file to analyze'
+                if ($path) {
+                    $out = Ask 'Markdown output path (blank = terminal summary)'
+                    if ($out) { Invoke-Tool @((Tool 'analyze'), $path, '-o', $out) }
+                    else { Invoke-Tool @((Tool 'analyze'), $path) }
+                }
+            }
+            20 { Clear-Scans }
             default { return }
         }
     }

@@ -54,11 +54,12 @@ async def probe_adapter(timeout: float = 3.0) -> dict[str, Any]:
     """Run a short BLE scan and report adapter health plus devices seen."""
     from bleak import BleakScanner
 
-    found = 0
+    seen: set[str] = set()
 
-    def _count(_device, _adv) -> None:
-        nonlocal found
-        found += 1
+    def _count(device, _adv) -> None:
+        address = str(getattr(device, "address", "") or "")
+        if address:
+            seen.add(address)
 
     try:
         scanner = BleakScanner(detection_callback=_count)
@@ -78,7 +79,7 @@ async def probe_adapter(timeout: float = 3.0) -> dict[str, Any]:
             "hint": bluetooth_unavailable_hint(),
             "devices": 0,
         }
-    return {"ok": True, "error": "", "hint": "", "devices": found}
+    return {"ok": True, "error": "", "hint": "", "devices": len(seen)}
 
 
 def render(report: dict[str, Any]) -> None:
@@ -97,7 +98,7 @@ def render(report: dict[str, Any]) -> None:
         console.print("  Adapter scan:  skipped")
         return
     if adapter["ok"]:
-        console.print(f"  Adapter scan:  ok ({adapter['devices']} advertisement(s) seen)")
+        console.print(f"  Adapter scan:  ok ({adapter['devices']} device(s) seen)")
         return
     console.print(f"  [red]Adapter scan:  failed ({adapter['error']})[/red]")
     console.print(f"  [yellow]{adapter['hint']}[/yellow]")
@@ -130,7 +131,10 @@ async def main() -> None:
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
-    await run_doctor(scan=not args.no_scan, timeout=args.timeout)
+    report = await run_doctor(scan=not args.no_scan, timeout=args.timeout)
+    adapter = report.get("adapter")
+    if adapter is not None and not adapter.get("ok"):
+        sys.exit(1)
 
 
 def main_sync() -> None:

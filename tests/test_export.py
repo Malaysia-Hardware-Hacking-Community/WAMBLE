@@ -57,22 +57,30 @@ class TestDiffTrees:
         old = _tree(_svc(BAT, _char(LVL)))
         new = _tree(_svc(BAT, _char(LVL), _char(NAME)))
         d = diff_trees(old, new)
-        assert d["characteristics_added"] == [(BAT, NAME)]
+        added = d["characteristics_added"]
+        assert len(added) == 1
+        assert added[0][0] == BAT
+        assert added[0][1] == NAME
         assert d["characteristics_removed"] == []
 
     def test_property_change_is_detected(self):
         old = _tree(_svc(BAT, _char(LVL, properties=("read",))))
         new = _tree(_svc(BAT, _char(LVL, properties=("read", "notify"))))
         d = diff_trees(old, new)
-        assert d["properties_changed"] == [
-            {"service": BAT, "characteristic": LVL, "from": ["read"], "to": ["read", "notify"]}
-        ]
+        changed = d["properties_changed"]
+        assert len(changed) == 1
+        assert changed[0]["service"] == BAT
+        assert changed[0]["characteristic"] == LVL
+        assert changed[0]["from"] == ["read"]
+        assert changed[0]["to"] == ["notify", "read"]
 
     def test_descriptor_added(self):
         old = _tree(_svc(BAT, _char(LVL)))
         new = _tree(_svc(BAT, _char(LVL, descriptors=(CCCD,))))
         d = diff_trees(old, new)
-        assert d["descriptors_added"] == [(BAT, LVL, CCCD)]
+        added = d["descriptors_added"]
+        assert len(added) == 1
+        assert added[0][:3] == (BAT, LVL, CCCD)
 
     def test_not_empty_when_anything_changed(self):
         old = _tree(_svc(BAT, _char(LVL)))

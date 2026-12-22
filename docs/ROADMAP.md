@@ -82,6 +82,19 @@ pushed to Tier 4. Each is net-new capability, not a variation of an existing too
    authorized / own-device confirmation as the other PoCs, and defaults to a dry
    run. *Cross-platform, hardest in this tier, highest risk.*
 
+## Post-v0.2.0 - shipped (v0.3.0)
+
+These landed after Tier 3 as general-purpose Windows/macOS toolkit work. They
+do not change the Tier 4 hardware boundary.
+
+- Root `wamble` CLI, `wamble doctor`, `wamble report`, and `wamble exploit <name>`
+  with the existing `--authorized` / `--execute` gates.
+- Cross-platform Python TUI (`wamble tui` / `wamble-tui`) with scan-cache picker.
+- WHAD-style interactive GATT shell, WHAD profile export/show/diff/convert, and
+  batch scripting improvements.
+- Offline `wamble analyze` for advertisement logs, notification logs, scan JSON,
+  and GATT snapshots. Read-only; no adapter required.
+
 ## Tier 4 - out of scope for now
 
 Not feasible with `bleak` as a central on macOS/Windows without extra hardware or
@@ -94,6 +107,14 @@ a different stack. Recorded so the boundary is explicit.
 - **OTA / DFU firmware update**: device and vendor specific; out of a generic
   toolkit's scope.
 - **active man-in-the-middle**: requires peripheral role plus a second radio.
+
+### Phase 3 - optional Bumble + USB HCI dongle (not implemented)
+
+Phase 3 is the optional bring-your-own-radio backend described below. It is
+**not** part of v0.3.0. Shipping it would mean adding Google's Bumble stack and
+requiring an external USB BLE controller; the built-in macOS/Windows radio
+stays on the `bleak` path. Until that work is explicitly started, WAMBLE does
+not implement Bumble, raw HCI, or a second pairing API.
 
 ### Bring-your-own-radio backend (enables the rest of Tier 4)
 

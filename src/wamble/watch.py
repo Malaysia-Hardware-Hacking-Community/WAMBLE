@@ -93,24 +93,25 @@ async def main() -> None:
     scanner = BleakScanner(detection_callback=detection_callback)
 
     # rich re-invokes render() on its own refresh thread, so the table is only
-    # rebuilt when the frame is actually about to be drawn.
-    with Live(
-        get_renderable=render,
-        console=console,
-        refresh_per_second=args.refresh,
-        screen=False,
-    ):
-        # `async with scanner` stops the scanner on exit (including on Ctrl-C
-        # cancellation), so there is no separate stop() to keep in sync.
-        try:
+    # rebuilt when the frame is actually about to be drawn. Bluetooth-unavailable
+    # is caught outside Live so the terminal is restored before the hint prints.
+    try:
+        with Live(
+            get_renderable=render,
+            console=console,
+            refresh_per_second=args.refresh,
+            screen=False,
+        ):
+            # `async with scanner` stops the scanner on exit (including on Ctrl-C
+            # cancellation), so there is no separate stop() to keep in sync.
             async with scanner:
                 if args.timeout is None:
                     await asyncio.Event().wait()  # until cancelled
                 else:
                     await asyncio.sleep(args.timeout)
-        except Exception as exc:
-            exit_if_bluetooth_unavailable(exc)
-            raise
+    except Exception as exc:
+        exit_if_bluetooth_unavailable(exc)
+        raise
 
     if latest:
         console.print(f"[dim]{len(latest)} device(s) seen.[/dim]")

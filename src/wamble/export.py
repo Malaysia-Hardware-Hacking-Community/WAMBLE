@@ -10,6 +10,8 @@ snapshots recorded them.
 
 `--format whad` emits WHAD's profile JSON so a snapshot can be opened with
 WHAD tools. `--show FILE` renders either a WAMBLE or a WHAD profile offline.
+`--convert FILE --format wamble|whad` rewrites a saved profile between the two
+schemas without connecting.
 
 The snapshot is deliberately stable and sorted so two exports of the same device
 diff cleanly.
@@ -22,6 +24,11 @@ Raw advertisement caveat: bleak on macOS and Windows does not hand WAMBLE the
 raw ADV_IND / SCAN_RSP bytes WHAD captures from HCI, so WHAD ``devinfo``
 ``adv_data`` and ``scan_rsp`` are empty strings unless a future backend can
 supply them.
+
+Address-type caveat: Windows and Linux typically report a public MAC
+(``addr_type`` 0). macOS CoreBluetooth hands out a per-host UUID rather than a
+BLE address, so ``addr_type`` is left unset (``null``) unless the snapshot
+already recorded a value. Hard-coding random (1) would be inaccurate.
 """
 
 from __future__ import annotations
@@ -33,7 +40,7 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
-from bleak import BleakClient
+from bleak import BleakClient, normalize_uuid_str
 from rich.console import Console
 
 from wamble.common import (
@@ -62,6 +69,17 @@ _PROPERTY_BITS = {
 
 _PRIMARY_SERVICE = "2800"
 _CHAR_DECL = "2803"
+
+
+def canonical_uuid(uuid: Any) -> str:
+    """Return a lowercase 128-bit UUID, expanding 16/32-bit SIG forms."""
+    text = str(uuid or "").strip()
+    if not text:
+        return ""
+    try:
+        return normalize_uuid_str(text)
+    except (AttributeError, TypeError, ValueError):
+        return text.casefold()
 
 
 def properties_bitmask(props: Any) -> int:
@@ -239,7 +257,13 @@ def wamble_to_whad(tree: dict) -> dict:
         )
     device = tree.get("device") or {}
     address = str(device.get("address") or "")
-    addr_type = 1 if sys.platform == "darwin" else 0
+    if "addr_type" in device:
+        addr_type = device.get("addr_type")
+    elif sys.platform == "darwin":
+        # CoreBluetooth UUID, not a public/random BLE address.
+        addr_type = None
+    else:
+        addr_type = 0
     return {
         "services": services_out,
         "devinfo": {
@@ -274,7 +298,7 @@ def whad_to_wamble(tree: dict) -> dict:
             props = [name for name, bit in _PROPERTY_BITS.items() if props_mask & bit]
             descriptors = [
                 {
-                    "uuid": desc.get("uuid"),
+                    "uuid": canonical_uuid(desc.get("uuid")),
                     "short": short_uuid(desc.get("uuid") or ""),
                     "name": uuid_name(desc.get("uuid") or ""),
                     "handle": desc.get("handle"),
@@ -282,66 +306,130 @@ def whad_to_wamble(tree: dict) -> dict:
                 }
                 for desc in char.get("descriptors") or []
             ]
+            char_uuid = canonical_uuid(value.get("uuid") or char.get("uuid"))
             chars.append(
                 {
-                    "uuid": value.get("uuid") or char.get("uuid"),
-                    "short": short_uuid(value.get("uuid") or char.get("uuid") or ""),
-                    "name": uuid_name(value.get("uuid") or ""),
+                    "uuid": char_uuid,
+                    "short": short_uuid(char_uuid),
+                    "name": uuid_name(char_uuid),
                     "handle": value.get("handle") or char.get("handle"),
                     "properties": sorted(props),
                     "value_hex": value.get("data") or "",
                     "descriptors": descriptors,
                 }
             )
+        svc_uuid = canonical_uuid(svc.get("uuid"))
         services.append(
             {
-                "uuid": svc.get("uuid"),
-                "short": short_uuid(svc.get("uuid") or ""),
-                "name": uuid_name(svc.get("uuid") or ""),
+                "uuid": svc_uuid,
+                "short": short_uuid(svc_uuid),
+                "name": uuid_name(svc_uuid),
                 "handle": svc.get("start_handle"),
                 "characteristics": chars,
             }
         )
     dev = tree.get("devinfo") or {}
+    device = {"name": "", "address": dev.get("bd_addr") or ""}
+    if "addr_type" in dev:
+        device["addr_type"] = dev.get("addr_type")
     return {
         "format": "wamble",
-        "device": {"name": "", "address": dev.get("bd_addr") or ""},
+        "device": device,
         "services": services,
     }
+
+
+def _canonicalize_wamble_tree(tree: dict) -> dict:
+    """Copy a WAMBLE tree with every UUID expanded to canonical 128-bit form."""
+    services = []
+    for svc in tree.get("services") or []:
+        chars = []
+        for char in svc.get("characteristics") or []:
+            descriptors = []
+            for desc in char.get("descriptors") or []:
+                desc_uuid = canonical_uuid(desc.get("uuid"))
+                descriptors.append({**desc, "uuid": desc_uuid, "short": short_uuid(desc_uuid)})
+            char_uuid = canonical_uuid(char.get("uuid"))
+            chars.append(
+                {
+                    **char,
+                    "uuid": char_uuid,
+                    "short": short_uuid(char_uuid),
+                    "descriptors": descriptors,
+                }
+            )
+        svc_uuid = canonical_uuid(svc.get("uuid"))
+        services.append(
+            {**svc, "uuid": svc_uuid, "short": short_uuid(svc_uuid), "characteristics": chars}
+        )
+    return {**tree, "format": tree.get("format") or "wamble", "services": services}
 
 
 def normalize_tree(tree: dict) -> dict:
     """Return a WAMBLE-shaped tree regardless of the on-disk format."""
     if detect_profile_format(tree) == "whad":
         return whad_to_wamble(tree)
-    return tree
+    return _canonicalize_wamble_tree(tree)
 
 
 def dump_tree(tree: dict) -> str:
     return json.dumps(tree, indent=2)
 
 
-def _char_map(tree: dict) -> dict[tuple[str, str], dict]:
-    """Map (service uuid, characteristic uuid) -> characteristic entry."""
-    out: dict[tuple[str, str], dict] = {}
+def _occurrence_key(base: tuple, seen: dict[tuple, int]) -> tuple:
+    """Disambiguate repeated UUIDs by occurrence index.
+
+    Handles are not part of the key: WHAD conversion rewrites ATT handles
+    (especially on macOS, where CoreBluetooth synthesizes them), and a
+    WAMBLE-vs-WHAD diff of the same snapshot must still match.
+    """
+    occ = seen.get(base, 0)
+    seen[base] = occ + 1
+    return (*base, occ)
+
+
+def _char_map(tree: dict) -> dict[tuple, dict]:
+    """Map (service uuid, characteristic uuid, occurrence) -> entry."""
+    out: dict[tuple, dict] = {}
+    seen: dict[tuple, int] = {}
     for svc in tree.get("services", []):
+        svc_uuid = canonical_uuid(svc.get("uuid"))
         for char in svc.get("characteristics", []):
-            out[(str(svc["uuid"]), str(char["uuid"]))] = char
+            base = (svc_uuid, canonical_uuid(char.get("uuid")))
+            out[_occurrence_key(base, seen)] = char
     return out
 
 
-def _descriptor_map(tree: dict) -> dict[tuple[str, str, str], dict]:
-    out: dict[tuple[str, str, str], dict] = {}
+def _descriptor_map(tree: dict) -> dict[tuple, dict]:
+    out: dict[tuple, dict] = {}
+    seen: dict[tuple, int] = {}
+    char_seen: dict[tuple, int] = {}
     for svc in tree.get("services", []):
+        svc_uuid = canonical_uuid(svc.get("uuid"))
         for char in svc.get("characteristics", []):
+            char_uuid = canonical_uuid(char.get("uuid"))
+            char_base = (svc_uuid, char_uuid)
+            char_occ = char_seen.get(char_base, 0)
+            char_seen[char_base] = char_occ + 1
             for desc in char.get("descriptors", []):
-                out[(str(svc["uuid"]), str(char["uuid"]), str(desc["uuid"]))] = desc
+                base = (svc_uuid, char_uuid, canonical_uuid(desc.get("uuid")), char_occ)
+                out[_occurrence_key(base, seen)] = desc
     return out
 
 
-def _descriptor_keys(tree: dict) -> set[tuple[str, str, str]]:
-    """Set of (service uuid, characteristic uuid, descriptor uuid)."""
-    return set(_descriptor_map(tree))
+def _sort_key(value):
+    """Sort diff keys even when a handle is missing (``None`` vs ``int``)."""
+    if isinstance(value, tuple):
+        return tuple(_sort_key(part) for part in value)
+    if value is None:
+        return (0, "")
+    if isinstance(value, int):
+        return (1, value)
+    return (2, str(value))
+
+
+def _sorted_diff_keys(keys) -> list:
+    return sorted(keys, key=_sort_key)
 
 
 def diff_trees(old: dict, new: dict) -> dict:
@@ -352,21 +440,22 @@ def diff_trees(old: dict, new: dict) -> dict:
     changes when both snapshots recorded a value.
     """
     old, new = normalize_tree(old), normalize_tree(new)
-    old_svcs = {s["uuid"] for s in old.get("services", [])}
-    new_svcs = {s["uuid"] for s in new.get("services", [])}
+    old_svcs = {canonical_uuid(s["uuid"]) for s in old.get("services", [])}
+    new_svcs = {canonical_uuid(s["uuid"]) for s in new.get("services", [])}
     old_chars, new_chars = _char_map(old), _char_map(new)
     old_descs, new_descs = _descriptor_map(old), _descriptor_map(new)
 
     properties_changed = []
     values_changed = []
     for key in old_chars.keys() & new_chars.keys():
-        before = old_chars[key]["properties"]
-        after = new_chars[key]["properties"]
+        before = sorted(old_chars[key].get("properties") or [])
+        after = sorted(new_chars[key].get("properties") or [])
         if before != after:
             properties_changed.append(
                 {
                     "service": key[0],
                     "characteristic": key[1],
+                    "handle": key[2] if len(key) > 2 else None,
                     "from": before,
                     "to": after,
                 }
@@ -378,6 +467,7 @@ def diff_trees(old: dict, new: dict) -> dict:
                 {
                     "service": key[0],
                     "characteristic": key[1],
+                    "handle": key[2] if len(key) > 2 else None,
                     "from": old_val,
                     "to": new_val,
                 }
@@ -399,12 +489,12 @@ def diff_trees(old: dict, new: dict) -> dict:
             )
 
     return {
-        "services_added": sorted(new_svcs - old_svcs),
-        "services_removed": sorted(old_svcs - new_svcs),
-        "characteristics_added": sorted(new_chars.keys() - old_chars.keys()),
-        "characteristics_removed": sorted(old_chars.keys() - new_chars.keys()),
-        "descriptors_added": sorted(set(new_descs) - set(old_descs)),
-        "descriptors_removed": sorted(set(old_descs) - set(new_descs)),
+        "services_added": _sorted_diff_keys(new_svcs - old_svcs),
+        "services_removed": _sorted_diff_keys(old_svcs - new_svcs),
+        "characteristics_added": _sorted_diff_keys(new_chars.keys() - old_chars.keys()),
+        "characteristics_removed": _sorted_diff_keys(old_chars.keys() - new_chars.keys()),
+        "descriptors_added": _sorted_diff_keys(set(new_descs) - set(old_descs)),
+        "descriptors_removed": _sorted_diff_keys(set(old_descs) - set(new_descs)),
         "properties_changed": properties_changed,
         "values_changed": values_changed,
         "descriptor_values_changed": descriptor_values_changed,
@@ -426,13 +516,17 @@ def render_diff(diff: dict) -> None:
         console.print(f"[green]+ service[/green] {short_uuid(uuid)}")
     for uuid in diff["services_removed"]:
         console.print(f"[red]- service[/red] {short_uuid(uuid)}")
-    for svc, char in diff["characteristics_added"]:
+    for item in diff["characteristics_added"]:
+        svc, char = item[0], item[1]
         console.print(f"[green]+ char[/green] {short_uuid(char)} (service {short_uuid(svc)})")
-    for svc, char in diff["characteristics_removed"]:
+    for item in diff["characteristics_removed"]:
+        svc, char = item[0], item[1]
         console.print(f"[red]- char[/red] {short_uuid(char)} (service {short_uuid(svc)})")
-    for _svc, char, desc in diff["descriptors_added"]:
+    for item in diff["descriptors_added"]:
+        char, desc = item[1], item[2]
         console.print(f"[green]+ descr[/green] {short_uuid(desc)} (char {short_uuid(char)})")
-    for _svc, char, desc in diff["descriptors_removed"]:
+    for item in diff["descriptors_removed"]:
+        char, desc = item[1], item[2]
         console.print(f"[red]- descr[/red] {short_uuid(desc)} (char {short_uuid(char)})")
     for change in diff["properties_changed"]:
         before = ",".join(change["from"]) or "(none)"
@@ -514,6 +608,27 @@ def run_show(path: str) -> None:
     render_profile(load_tree(path))
 
 
+def convert_tree(tree: dict, fmt: str) -> dict:
+    """Convert a loaded profile to ``wamble`` or ``whad``."""
+    if fmt == "whad":
+        if detect_profile_format(tree) == "whad":
+            return tree
+        return wamble_to_whad(normalize_tree(tree))
+    return normalize_tree(tree)
+
+
+def run_convert(path: str, fmt: str, output: str | None) -> None:
+    """Rewrite a saved profile as WAMBLE or WHAD JSON without connecting."""
+    converted = convert_tree(load_tree(path), fmt)
+    text = dump_tree(converted)
+    if output:
+        with open(output, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        console.print(f"[green]Converted profile written to {output}[/green]")
+    else:
+        print(text)
+
+
 async def run_export(args: argparse.Namespace) -> None:
     """Connect, build the snapshot, and write it to a file or stdout."""
     client = await connect(
@@ -544,10 +659,13 @@ async def run_export(args: argparse.Namespace) -> None:
 
 async def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Export a device's GATT tree to JSON, show a saved profile, or diff two exports."
+        description=(
+            "Export a device's GATT tree to JSON, show a saved profile, "
+            "diff two exports, or convert between WAMBLE and WHAD JSON."
+        )
     )
     parser.add_argument(
-        "device", nargs="?", help="Device address or name (omit with --diff/--show)"
+        "device", nargs="?", help="Device address or name (omit with --diff/--show/--convert)"
     )
     parser.add_argument("-o", "--output", help="Write the snapshot to this file (default: stdout)")
     parser.add_argument(
@@ -560,6 +678,11 @@ async def main() -> None:
         "--show",
         metavar="FILE",
         help="Render a saved WAMBLE or WHAD profile JSON (no device needed)",
+    )
+    parser.add_argument(
+        "--convert",
+        metavar="FILE",
+        help="Convert a saved profile between WAMBLE and WHAD JSON (no device needed)",
     )
     parser.add_argument(
         "--with-values",
@@ -581,8 +704,11 @@ async def main() -> None:
     if args.show:
         run_show(args.show)
         return
+    if args.convert:
+        run_convert(args.convert, args.format, args.output)
+        return
     if not args.device:
-        parser.error("a device is required unless --diff or --show is given")
+        parser.error("a device is required unless --diff, --show, or --convert is given")
     await run_export(args)
 
 

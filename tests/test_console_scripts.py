@@ -56,6 +56,7 @@ class TestConsoleScripts:
             "notify_log": "wamble.notify_log",
             "report": "wamble.report",
             "doctor": "wamble.doctor",
+            "analyze": "wamble.analyze",
         }
         for func, module_name in tool_modules.items():
             assert callable(getattr(cli, func)), func

@@ -62,6 +62,7 @@ wamble-targets = "wamble.cli:targets"
 wamble-report = "wamble.cli:report"
 wamble-doctor = "wamble.cli:doctor"
 wamble-tui = "wamble.cli:tui"
+wamble-analyze = "wamble.cli:analyze"
 
 [tool.setuptools.dynamic]
 # Read the project version statically from the package's __version__ literal.

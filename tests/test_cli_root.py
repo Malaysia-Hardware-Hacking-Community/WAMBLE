@@ -10,6 +10,7 @@ def test_root_help(capsys, monkeypatch):
     cli.main(["--help"])
     out = capsys.readouterr().out
     assert "wamble doctor" in out
+    assert "wamble analyze" in out
     assert "wamble exploit" in out
 
 
@@ -51,6 +52,7 @@ def test_tool_aliases_cover_console_scripts():
         "notify-log",
         "targets",
         "report",
+        "analyze",
     }
     assert expected <= set(cli._TOOL_ALIASES)
 

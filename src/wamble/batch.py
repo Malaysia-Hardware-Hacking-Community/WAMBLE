@@ -114,7 +114,11 @@ async def _run_batch_command(cmd, tokens, parts, variables, client, subscription
     except Exception as exc:
         console.print(f"[red]Command failed: {exc}[/red]")
         return "error"
-    return "break" if action == "break" else "ok"
+    if action == "break":
+        return "break"
+    if action == "error":
+        return "error"
+    return "ok"
 
 
 async def run_batch(args: argparse.Namespace) -> int:

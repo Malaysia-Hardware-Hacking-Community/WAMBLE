@@ -262,10 +262,7 @@ def display_name(device: Any, adv: Any) -> str:
     name = device.name or adv.local_name
     if name:
         return name
-    learned = learned_identity(
-        getattr(device, "address", ""),
-        device.name or adv.local_name or "",
-    )
+    learned = learned_identity(getattr(device, "address", ""))
     if learned:
         return learned
     derived = identify(adv)

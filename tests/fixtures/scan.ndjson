@@ -1,0 +1,2 @@
+{"address": "AA:BB:CC:DD:EE:01", "name": "Lamp", "rssi": -40, "service_uuids": ["180f"], "manufacturer_data": "0x0006: 01", "address_kind": "mac"}
+{"address": "AA:BB:CC:DD:EE:02", "name": "Other", "rssi": -80, "service_uuids": ["180a"], "manufacturer_data": "", "address_kind": "mac"}

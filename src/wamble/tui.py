@@ -28,7 +28,7 @@ from wamble.common import (
     load_targets,
     preferred_scan_target,
 )
-from wamble.exploits.common import list_capture_files
+from wamble.exploits.common import list_capture_files, resolve_capture
 
 console = Console()
 
@@ -53,6 +53,7 @@ TOOLKIT_ITEMS = (
     ("Pair / unpair", "pair"),
     ("Manage target aliases", "targets"),
     ("Assessment report", "report"),
+    ("Analyze saved logs/snapshots", "analyze"),
     ("Doctor / preflight", "doctor"),
     ("Delete saved scans", "clear_scans"),
 )
@@ -89,6 +90,7 @@ _MODULE = {
     "pair": "wamble.pair",
     "targets": "wamble.targets",
     "report": "wamble.report",
+    "analyze": "wamble.analyze",
     "doctor": "wamble.doctor",
 }
 
@@ -268,7 +270,17 @@ def toolkit_action(session: Session, key: str) -> None:  # noqa: C901
             run_module("wamble.export", ["--diff", old, new])
         return
     if key == "targets":
-        run_module("wamble.targets", ["list"])
+        targets_menu()
+        return
+    if key == "analyze":
+        path = ask("Log or snapshot file to analyze")
+        if not path:
+            return
+        out = ask("Markdown output path (blank = terminal summary)")
+        args = [path]
+        if out:
+            args += ["-o", out]
+        run_module("wamble.analyze", args)
         return
     if key == "doctor":
         run_module("wamble.doctor", [])
@@ -388,11 +400,12 @@ def exploit_action(session: Session, key: str, gated: bool) -> None:
     if key == "replay":
         cap = ask("Capture file to replay")
         if cap:
-            run_module(module, [device, "--authorized", "--from-capture", cap])
+            resolved = str(resolve_capture(cap))
+            run_module(module, [device, "--authorized", "--from-capture", resolved, *flags])
         return
     if key == "deface":
         restore = Confirm.ask("Restore original name instead of defacing?", default=False)
-        args = [device, "--authorized"]
+        args = [device, "--authorized", *flags]
         if restore:
             args.append("--restore")
         run_module(module, args)
@@ -400,11 +413,11 @@ def exploit_action(session: Session, key: str, gated: bool) -> None:
     if key == "persistence":
         phase = ask("Phase arm|verify", "arm")
         if phase == "verify":
-            run_module(module, ["verify", device, "--authorized"])
+            run_module(module, ["verify", device, "--authorized", *flags])
             return
         value = ask("Value to persist, hex (known-valid!)")
         if value:
-            run_module(module, ["arm", device, "--authorized", "--write", value])
+            run_module(module, ["arm", device, "--authorized", "--write", value, *flags])
         return
     if key == "fuzz":
         execute = Confirm.ask("Execute writes? (No = dry run)", default=False)
@@ -413,17 +426,45 @@ def exploit_action(session: Session, key: str, gated: bool) -> None:
             # --execute without --authorized is refused by gatt_fuzz itself;
             # the TUI already required authorization above.
             args += ["--authorized", "--execute"]
-        run_module(module, args)
+        run_module(module, [*args, *flags])
         return
     if key == "notify":
         seconds = ask("Capture seconds", "12")
-        run_module(module, [device, "--duration", seconds or "12"])
+        run_module(module, [device, "--duration", seconds or "12", *flags])
         return
     if key == "adv":
         seconds = ask("Listen seconds", "25")
         run_module(module, [device, "--timeout", seconds or "25"])
         return
-    run_module(module, [device])
+    run_module(module, [device, *flags])
+
+
+def targets_menu() -> None:
+    while True:
+        idx = choose(
+            "Saved target aliases (wamble-targets)",
+            [
+                "List aliases",
+                "Add / update alias",
+                "Remove alias",
+                "Show profiles file path",
+            ],
+        )
+        if idx < 0:
+            return
+        if idx == 0:
+            run_module("wamble.targets", ["list"])
+        elif idx == 1:
+            name = ask("Alias (without @)")
+            ident = ask("Name substring or address")
+            if name and ident:
+                run_module("wamble.targets", ["add", name, ident])
+        elif idx == 2:
+            name = ask("Alias to remove")
+            if name:
+                run_module("wamble.targets", ["remove", name])
+        elif idx == 3:
+            run_module("wamble.targets", ["path"])
 
 
 def view_captures() -> None:
@@ -530,10 +571,11 @@ def main() -> None:
     args = parser.parse_args()
     session = Session(uncached=args.uncached)
     console.print(Panel(f"[bold]WAMBLE[/bold] v{__version__}  Windows And Mac BLE", expand=False))
-    if Confirm.ask(
-        "Bypass Windows GATT cache (--uncached) for this session?", default=args.uncached
-    ):
-        session.uncached = True
+    if sys.platform == "win32":
+        session.uncached = Confirm.ask(
+            "Bypass Windows GATT cache (--uncached) for this session?",
+            default=args.uncached,
+        )
     while True:
         idx = choose(
             "Main menu",
