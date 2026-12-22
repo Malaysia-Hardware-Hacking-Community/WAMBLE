@@ -10,12 +10,15 @@
 #
 # Usage:  ./ble_tui.sh
 #
+# When the Python package is importable this launcher hands off to
+# ``python -m wamble.tui``, the cross-platform rich TUI. The rest of this file
+# remains a fallback (set WAMBLE_TUI_FALLBACK=1 to force it).
+#
 set -uo pipefail
 
 # --- paths -----------------------------------------------------------------
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$HERE/src"
-CAPTURES="$SRC/wamble/exploits/captures"
 # Make the wamble package importable for `python -m wamble.*`, whether or not the
 # project has been pip-installed. (An editable install points here anyway.)
 export PYTHONPATH="$SRC${PYTHONPATH:+:$PYTHONPATH}"
@@ -33,6 +36,15 @@ elif [[ -x "$HERE/.venv/Scripts/python.exe" ]]; then
   PY="$HERE/.venv/Scripts/python.exe"
 else
   PY="python3"
+fi
+CAPTURES="$("$PY" -c 'from wamble.common import captures_path; print(captures_path())' 2>/dev/null || echo "$SRC/wamble/exploits/captures")"
+
+# Prefer the single-source Python TUI so macOS, Git Bash and Linux share one
+# implementation. Existing ``./ble_tui.sh`` invocations keep working.
+if [[ "${BASH_SOURCE[0]}" == "${0}" && "${WAMBLE_TUI_FALLBACK:-}" != "1" ]]; then
+  if "$PY" -c 'import wamble.tui' >/dev/null 2>&1; then
+    exec "$PY" -m wamble.tui "$@"
+  fi
 fi
 
 # --- style -----------------------------------------------------------------

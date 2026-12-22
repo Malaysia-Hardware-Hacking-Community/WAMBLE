@@ -23,7 +23,7 @@ from bleak import BleakClient
 from rich.console import Console
 from rich.table import Table
 
-from wamble.common import add_connection_args, connect
+from wamble.common import add_connection_args, connect, connection_kwargs
 
 console = Console()
 
@@ -59,7 +59,7 @@ async def main() -> None:
             args.device,
             args.scan_timeout,
             args.connect_timeout,
-            uncached=args.uncached,
+            **connection_kwargs(args),
         )
         if client is None:
             sys.exit(1)

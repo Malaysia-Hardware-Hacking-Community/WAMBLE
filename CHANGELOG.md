@@ -7,6 +7,22 @@ releases currently run from `v0.1.1` through `v0.2.0`.
 
 ## [Unreleased]
 
+### Added
+
+- Root `wamble` CLI with `wamble tui`, `wamble doctor`, `wamble report`, and
+  `wamble exploit <name>` (exploit `--authorized` / `--execute` gates unchanged).
+- Cross-platform Python `rich` TUI with the same tools, scan-cache picker, and
+  `--uncached` option as the shell launchers.
+- WHAD-style interactive GATT shell: ASCII write payloads, descriptor read/write,
+  MTU-chunked long writes, read offsets, in-shell `profile`, `--log`, and tab
+  completion that keeps macOS Ctrl-C safe.
+- WHAD profile JSON export/show/diff, including value comparison.
+- Batch `set`/`env`/`$VAR`, `--stop-on-error`, `--delay`, and non-zero exit on
+  failure. `scan --json`, `enum --json`, and `connect --retries`.
+- Full Bluetooth SIG company-ID table, Eddystone UID/TLM decoding, a read-only
+  combined assessment report, and `scripts/hardware_smoke_test.py`.
+- Per-user exploit captures directory with `$WAMBLE_CAPTURES` override.
+
 ### Fixed
 
 - Cross-platform BLE and TUI parity: macOS CoreBluetooth UUID rotation in the

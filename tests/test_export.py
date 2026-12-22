@@ -78,6 +78,10 @@ class TestDiffTrees:
         old = _tree(_svc(BAT, _char(LVL)))
         new = _tree(_svc(BAT, _char(LVL, properties=("read", "write"))))
         assert not diff_is_empty(diff_trees(old, new))
+        # New value-diff keys exist even when snapshots have no values.
+        d = diff_trees(old, new)
+        assert "values_changed" in d
+        assert "descriptor_values_changed" in d
 
 
 class TestLoadTree:

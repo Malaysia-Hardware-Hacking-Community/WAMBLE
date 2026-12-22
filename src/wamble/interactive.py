@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import shlex
 import signal
 import sys
 import threading
@@ -74,6 +73,7 @@ from rich.console import Console
 from wamble.common import (
     add_connection_args,
     connect,
+    connection_kwargs,
     describe_gatt_error,
     find_characteristic,
     is_gatt_refusal,
@@ -85,7 +85,17 @@ from wamble.common import (
     show_value,
     uuid_name,
 )
-from wamble.gatt import as_handle
+from wamble.gatt import (
+    as_handle,
+    is_descriptor,
+    read_target,
+    resolve_target,
+    target_label,
+    write_chunk_size,
+    write_long,
+    write_target,
+)
+from wamble.gatt_shell import SessionLog, parse_payload, read_line, split_command_line
 
 
 def _not_found_hint(client, token: str) -> str:
@@ -179,7 +189,7 @@ class AsyncPrompt:
             self._go.wait()
             self._go.clear()
             try:
-                result = ("line", input(self._prompt))
+                result = read_line(self._prompt)
             except EOFError:
                 result = ("eof", None)
             except KeyboardInterrupt:
@@ -248,16 +258,34 @@ COMMANDS_HELP = (
     "  services         (list services)\n"
     "  characteristics  (list characteristics)\n"
     "  descriptors      (list descriptors)\n"
-    "  read HANDLE_OR_UUID\n"
-    "  write-req HANDLE_OR_UUID HEX_BYTES\n"
-    "  write-cmd HANDLE_OR_UUID HEX_BYTES\n"
+    "  read HANDLE_OR_UUID [OFFSET]\n"
+    '  write-req HANDLE_OR_UUID HEX_OR_"ASCII"\n'
+    '  write-cmd HANDLE_OR_UUID HEX_OR_"ASCII"\n'
     "  notify HANDLE_OR_UUID\n"
     "  indicate HANDLE_OR_UUID\n"
     "  unnotify HANDLE_OR_UUID\n"
+    "  profile [FILE]   (export the GATT profile, with values)\n"
     "  reconnect        (re-establish a dropped link)\n"
     "  help             (show this list)\n"
     "  quit"
 )
+
+
+def _normalize_parts(parts) -> tuple[list[str], list[bool]]:
+    """Accept either bare tokens or ``(token, quoted)`` pairs."""
+    if parts and isinstance(parts[0], tuple):
+        return [p[0] for p in parts], [bool(p[1]) for p in parts]
+    tokens = [str(p) for p in parts]
+    return tokens, [False] * len(tokens)
+
+
+def _slice_offset(value: bytes, offset: int) -> bytes:
+    """Return *value* from *offset*, matching a GATT read-blob slice."""
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
+    if offset > len(value):
+        raise ValueError("invalid offset")
+    return value[offset:]
 
 
 # A command router: one branch per REPL command. The branching is the point, so
@@ -268,6 +296,8 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
     Always called while holding the command lock, so its GATT operations never
     overlap the keepalive ping.
     """
+    parts, quoted = _normalize_parts(parts)
+    args._quoted = quoted
     cmd = parts[0].lower()
     if cmd in {"quit", "exit"}:
         return "break"
@@ -304,50 +334,73 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
         print_descriptors_table(client)
         return None
 
-    if cmd == "read" and len(parts) == 2:
-        char = find_characteristic(client, parts[1])
-        if char is None:
-            console.print(
-                f"[red]Characteristic not found.[/red]{_not_found_hint(client, parts[1])}"
-            )
-        elif "read" not in char.properties:
+    if cmd == "read" and len(parts) in {2, 3}:
+        target = resolve_target(client, parts[1])
+        if target is None:
+            console.print(f"[red]Attribute not found.[/red]{_not_found_hint(client, parts[1])}")
+            return None
+        if not is_descriptor(target) and "read" not in target.properties:
             console.print("[red]Not readable.[/red]")
-        else:
-            try:
-                value = await client.read_gatt_char(char)
-            except Exception as exc:
-                _print_gatt_error(exc, "read that characteristic")
-                return None
-            # Name what was actually read (UUID, assigned name, value handle), so
-            # a handle that resolved to a different characteristic than expected -
-            # e.g. the binary PnP ID rather than the Firmware Revision String - is
-            # obvious instead of a mystery hex dump.
-            name = uuid_name(char.uuid)
-            label = f" ({name})" if name else ""
-            console.print(f"[cyan]Read {char.uuid}{label} (handle {char.handle})[/cyan]")
-            show_value(value)
+            return None
+        try:
+            offset = int(parts[2], 0) if len(parts) == 3 else 0
+            value = bytes(await read_target(client, target))
+            value = _slice_offset(value, offset)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return None
+        except Exception as exc:
+            _print_gatt_error(exc, "read that attribute")
+            return None
+        name = uuid_name(target.uuid)
+        label = f" ({name})" if name else ""
+        kind = "descriptor" if is_descriptor(target) else "characteristic"
+        console.print(f"[cyan]Read {kind} {target.uuid}{label} (handle {target.handle})[/cyan]")
+        show_value(value)
         return None
 
     if cmd in {"write-req", "write-cmd"} and len(parts) == 3:
-        char = find_characteristic(client, parts[1])
-        if char is None:
-            console.print(
-                f"[red]Characteristic not found.[/red]{_not_found_hint(client, parts[1])}"
-            )
+        quoted_flags = getattr(args, "_quoted", None) or [False] * len(parts)
+        target = resolve_target(client, parts[1])
+        if target is None:
+            console.print(f"[red]Attribute not found.[/red]{_not_found_hint(client, parts[1])}")
             return None
         response = cmd == "write-req"
-        required = "write" if response else "write-without-response"
-        if required not in char.properties:
-            console.print(f"[red]Characteristic lacks {required}.[/red]")
-            return None
+        if not is_descriptor(target):
+            required = "write" if response else "write-without-response"
+            if required not in target.properties:
+                console.print(f"[red]Characteristic lacks {required}.[/red]")
+                return None
         try:
-            payload = bytes.fromhex(parts[2])
-            await client.write_gatt_char(char, payload, response=response)
-            console.print(f"[green]Sent {len(payload)} byte(s).[/green]")
-        except ValueError:
-            console.print("[red]Payload must be hex, for example 01ff.[/red]")
+            payload = parse_payload(
+                parts[2], quoted=quoted_flags[2] if len(quoted_flags) > 2 else False
+            )
+            if is_descriptor(target):
+                await write_target(client, target, payload, response=True)
+            else:
+                chunk = write_chunk_size(client, target, response=response)
+                if len(payload) > chunk:
+                    await write_long(client, target, payload, response=response)
+                else:
+                    await write_target(client, target, payload, response=response)
+            console.print(f"[green]Sent {len(payload)} byte(s) to {target_label(target)}.[/green]")
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
         except Exception as exc:
-            _print_gatt_error(exc, "write that characteristic")
+            _print_gatt_error(exc, "write that attribute")
+        return None
+
+    if cmd == "profile" and len(parts) in {1, 2}:
+        from wamble.export import build_tree_with_values, dump_tree
+
+        tree = await build_tree_with_values(client)
+        text = dump_tree(tree)
+        if len(parts) == 2:
+            with open(parts[1], "w", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+            console.print(f"[green]Profile written to {parts[1]}[/green]")
+        else:
+            print(text)
         return None
 
     if cmd in {"notify", "indicate", "unnotify"} and len(parts) == 2:
@@ -399,7 +452,13 @@ async def main():  # noqa: C901
         metavar="SECONDS",
         help="Ping the device every SECONDS of idle to hold the link (0 = off, default: 2)",
     )
+    parser.add_argument(
+        "--log",
+        metavar="FILE",
+        help="Append session commands to FILE",
+    )
     args = parser.parse_args()
+    session_log = SessionLog(args.log)
 
     client = None
     subscriptions = {}  # handle -> characteristic UUID, for re-arming on reconnect
@@ -409,7 +468,10 @@ async def main():  # noqa: C901
 
     try:
         client = await connect(
-            args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+            args.device,
+            args.scan_timeout,
+            args.connect_timeout,
+            **connection_kwargs(args),
         )
         if client is None:
             return
@@ -443,10 +505,9 @@ async def main():  # noqa: C901
             for marker in _PASTE_MARKERS:
                 line = line.replace(marker, "")
             try:
-                # comments=True lets a trailing "# note" be ignored, so pasting
-                # an annotated example (e.g. "write-cmd 19 33…  # power on")
-                # works instead of parsing the note as extra arguments.
-                parts = shlex.split(line.strip(), comments=True)
+                # Quoted tokens stay marked so write-req can accept ASCII
+                # payloads such as "text" alongside unquoted hex.
+                parts = split_command_line(line)
             except ValueError as exc:
                 console.print(f"[yellow]Could not parse input: {exc}[/yellow]")
                 continue
@@ -454,6 +515,7 @@ async def main():  # noqa: C901
             if not parts:
                 continue
 
+            session_log.write("[gatt] " + line.strip())
             # Hold the lock for the whole command so keepalive never overlaps it.
             async with lock:
                 action = await _dispatch(client, parts, subscriptions, args)
@@ -473,6 +535,7 @@ async def main():  # noqa: C901
         _restore_terminal(saved_term)  # guarantee a usable shell after exit
         # Bound the disconnect so a wedged BLE stack (e.g. mid notify-stream)
         # can't hang exit; disconnecting also drops any notify subscriptions.
+        session_log.close()
         if client is not None:
             try:
                 if client.is_connected:

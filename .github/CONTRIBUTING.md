@@ -35,7 +35,7 @@ cd WAMBLE
 python3 -m venv .venv
 source .venv/bin/activate      # on Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-pip install -e .               # editable install: wamble-* commands + importable package
+pip install -e ".[dev]"        # editable install: wamble, wamble-* commands, and lint/test tools
 ```
 
 The toolkit is the `wamble` package under `src/`. The tests find it via

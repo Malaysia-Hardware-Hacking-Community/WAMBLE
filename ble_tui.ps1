@@ -9,6 +9,8 @@
 
   Usage:  .\ble_tui.ps1      (from PowerShell, in the WAMBLE folder)
   If script execution is blocked:  Set-ExecutionPolicy -Scope Process RemoteSigned
+  Prefer `wamble` or `wamble tui`, which starts the Python TUI and avoids
+  PowerShell ExecutionPolicy friction.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +37,19 @@ if (Test-Path $venvWin) { $Py = $venvWin }
 elseif (Test-Path $venvUnix) { $Py = $venvUnix }
 elseif (Get-Command python -ErrorAction SilentlyContinue) { $Py = 'python' }
 elseif (Get-Command py -ErrorAction SilentlyContinue) { $Py = 'py' }
+
+# Prefer the Python TUI so `.\ble_tui.ps1` still works, while `wamble` avoids
+# ExecutionPolicy friction. Set WAMBLE_TUI_FALLBACK=1 to keep this menu.
+if ($Py -and $env:WAMBLE_TUI_FALLBACK -ne '1') {
+    & $Py -c 'import wamble.tui' 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        & $Py -m wamble.tui @args
+        exit $LASTEXITCODE
+    }
+}
+try {
+    $Captures = & $Py -c 'from wamble.common import captures_path; print(captures_path())'
+} catch {}
 
 # --- box-drawing glyphs (PS 5.1 + 7 compatible) ----------------------------
 $TL = [char]0x256D; $TR = [char]0x256E; $BL = [char]0x2570; $BR = [char]0x256F

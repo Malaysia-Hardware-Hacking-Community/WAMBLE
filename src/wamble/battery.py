@@ -10,7 +10,14 @@ import asyncio
 from bleak import BleakClient, normalize_uuid_str
 from rich.console import Console
 
-from wamble.common import add_connection_args, connect, enumerate_services, fmt_bytes, short_uuid
+from wamble.common import (
+    add_connection_args,
+    connect,
+    connection_kwargs,
+    enumerate_services,
+    fmt_bytes,
+    short_uuid,
+)
 
 console = Console()
 
@@ -97,7 +104,7 @@ async def main() -> None:
             args.device,
             args.scan_timeout,
             args.connect_timeout,
-            uncached=args.uncached,
+            **connection_kwargs(args),
         )
         if client is None:
             console.print("[red]Failed to connect.[/red]")
