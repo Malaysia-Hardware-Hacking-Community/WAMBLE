@@ -1,0 +1,49 @@
+{
+  "format": "wamble",
+  "device": {"name": "HR", "address": "AA:BB:CC:DD:EE:FF"},
+  "services": [
+    {
+      "uuid": "0000180f-0000-1000-8000-00805f9b34fb",
+      "short": "180f",
+      "name": "Battery Service",
+      "handle": 16,
+      "characteristics": [
+        {
+          "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+          "short": "2a19",
+          "name": "Battery Level",
+          "handle": 18,
+          "properties": ["read", "notify"],
+          "value_hex": "64",
+          "descriptors": []
+        }
+      ]
+    },
+    {
+      "uuid": "0000180a-0000-1000-8000-00805f9b34fb",
+      "short": "180a",
+      "name": "Device Information",
+      "handle": 20,
+      "characteristics": [
+        {
+          "uuid": "00002a25-0000-1000-8000-00805f9b34fb",
+          "short": "2a25",
+          "name": "Serial Number String",
+          "handle": 22,
+          "properties": ["read"],
+          "value_hex": "414243",
+          "descriptors": []
+        },
+        {
+          "uuid": "00002a00-0000-1000-8000-00805f9b34fb",
+          "short": "2a00",
+          "name": "Device Name",
+          "handle": 24,
+          "properties": ["read", "write-without-response"],
+          "value_hex": "4852",
+          "descriptors": []
+        }
+      ]
+    }
+  ]
+}

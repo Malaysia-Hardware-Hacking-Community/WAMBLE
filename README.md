@@ -96,7 +96,8 @@ The install adds the root `wamble` command plus the `wamble-*` tools:
 `wamble-battery`, `wamble-device-info`, `wamble-mtu`, `wamble-params`,
 `wamble-ctf`, `wamble-export`, `wamble-bench`, `wamble-range`, `wamble-pair`,
 `wamble-batch`, `wamble-profile`, `wamble-adv-log`, `wamble-notify-log`,
-`wamble-targets`, `wamble-report` and `wamble-doctor`.
+`wamble-targets`, `wamble-report`, `wamble-doctor`, `wamble-tui` and
+`wamble-analyze`.
 Each is the same as `python -m wamble.<tool>`; for example `wamble scan -t 15`
 is `wamble-scan -t 15` and `python -m wamble.scan -t 15`.
 
@@ -143,6 +144,7 @@ is named in the first column), and every tool takes `--help`.
 | `wamble-range` ([`range`](src/wamble/range.py))                  | n/a                                    | Track a device's RSSI live (sparkline, warmer/cooler, rough distance) to locate it. See [Tracking a device's signal](#tracking-a-devices-signal). |
 | `wamble-pair` ([`pair`](src/wamble/pair.py))                     | `bluetoothctl pair`                    | Pair/unpair via the OS (WinRT on Windows; encrypted-read trigger on macOS). See [Pairing](#pairing).                                    |
 | `wamble-targets` ([`targets`](src/wamble/targets.py))            | n/a                                    | Save short aliases for devices (`@name`), so any connecting tool can target them. See [Target profiles](#target-profiles).             |
+| `wamble-analyze` ([`analyze`](src/wamble/analyze.py))            | n/a                                    | Offline read-only analysis of adv-log/notify-log CSVs, scan JSON, and GATT snapshots. See [Offline analysis](#offline-analysis).     |
 | [`wamble.common`](src/wamble/common.py), [`wamble.gatt`](src/wamble/gatt.py) | n/a                        | Shared libraries. Not entry points.                                                                                                    |
 
 ## Usage
@@ -330,6 +332,7 @@ wamble-export "Acme Tracker" --with-values -o before.json
 wamble-export "Acme Tracker" --with-values --format whad -o profile.json
 wamble-export --show profile.json                  # render WAMBLE or WHAD JSON
 wamble-export --diff before.json after.json        # what changed (no device needed)
+wamble-export --convert profile.json --format wamble -o snapshot.json
 ```
 
 `--with-values` reads readable characteristics and descriptors into the
@@ -337,10 +340,27 @@ snapshot. `--format whad` emits WHAD's profile JSON (`services` with `uuid`,
 `type_uuid`, `start_handle`, `end_handle`; characteristics with declaration
 handle, integer `properties`, `security`, `value {handle, uuid, data}`,
 `descriptors[]`; `devinfo` with `bd_addr`, `addr_type`, and empty
-`adv_data`/`scan_rsp` when raw advertisement bytes are unavailable). `--show`
-auto-detects either schema. The diff reports services and characteristics added
-or removed, descriptors added or removed, characteristic properties that
-changed, and values when both snapshots recorded them.
+`adv_data`/`scan_rsp` when raw advertisement bytes are unavailable). On macOS,
+`addr_type` is left unset because CoreBluetooth reports a per-host UUID rather
+than a public or random BLE address. `--show` auto-detects either schema.
+`--convert FILE --format wamble|whad` rewrites a saved profile offline. The
+diff normalises short WHAD UUIDs and keeps duplicate characteristic UUIDs
+distinct by handle. It reports services and characteristics added or removed,
+descriptors added or removed, characteristic properties that changed, and
+values when both snapshots recorded them.
+
+### Offline analysis
+
+`wamble analyze FILE` inspects a saved advertisement CSV, notification CSV,
+`scan --json` / `scans/scan-*.json` file, or a WAMBLE/WHAD GATT snapshot. It
+never connects to a device. The default output is a terminal summary; `-o FILE`
+writes Markdown and `--json` writes machine-readable JSON to stdout.
+
+```bash
+wamble analyze adv.csv
+wamble analyze notify.csv --json
+wamble analyze snapshot.json -o analysis.md
+```
 
 On macOS, CoreBluetooth does not expose real ATT handles, so WHAD handle fields
 are bleak's synthesized handles. Prefer UUIDs when comparing a macOS export
@@ -454,7 +474,7 @@ Beyond the individual tools, WAMBLE ships three extras, all built on the same
   posture assessment, LED control PoC, notification capture, capture-replay,
   persistence, device-name defacement, passive advertisement harvest, GATT write
   fuzzer), each targeting one named device, for hardware you own. Run them as
-  `python -m wamble.exploits.<tool>`. See
+  `wamble exploit <name>` or `python -m wamble.exploits.<tool>`. See
   [the exploits README](src/wamble/exploits/README.md).
 - **`wamble-ctf`** ([`wamble.ctf`](src/wamble/ctf.py)): a gatttool-style,
   scriptable client for a hackgnar-style BLE CTF (read, write and notify by
@@ -581,6 +601,7 @@ test.
 src/wamble/            the toolkit package (one module per tool)
   cli.py               the wamble and wamble-* console entry points
   tui.py               cross-platform rich menu
+  analyze.py           offline read-only log and snapshot analysis
   common.py, gatt.py   shared Bluetooth helpers
   exploits/            authorized vulnerability demonstrations
 ble_tui.sh, ble_tui.ps1  launchers for the Python TUI (with fallback menus)

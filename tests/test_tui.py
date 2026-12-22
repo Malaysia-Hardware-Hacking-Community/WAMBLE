@@ -24,6 +24,9 @@ def test_toolkit_covers_core_tools():
         "adv_log",
         "notify_log",
         "targets",
+        "analyze",
+        "report",
+        "doctor",
     ):
         assert needed in keys
 

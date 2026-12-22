@@ -264,7 +264,7 @@ COMMANDS_HELP = (
     "  notify HANDLE_OR_UUID\n"
     "  indicate HANDLE_OR_UUID\n"
     "  unnotify HANDLE_OR_UUID\n"
-    "  profile [FILE]   (export the GATT profile, with values)\n"
+    "  profile [FILE] [--whad]  (export the GATT profile, with values)\n"
     "  reconnect        (re-establish a dropped link)\n"
     "  help             (show this list)\n"
     "  quit"
@@ -291,7 +291,12 @@ def _slice_offset(value: bytes, offset: int) -> bytes:
 # A command router: one branch per REPL command. The branching is the point, so
 # the complexity cap is relaxed rather than hiding the dispatch behind a table.
 async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: C901
-    """Run one REPL command. Returns "break" to end the session, else None.
+    """Run one REPL command.
+
+    Returns ``"break"`` to end the session, ``"error"`` when the command failed
+    (GATT error, missing attribute, or invalid syntax), else ``None``. The
+    interactive shell keeps going after ``"error"``; ``wamble-batch`` treats it
+    as a failed command.
 
     Always called while holding the command lock, so its GATT operations never
     overlap the keepalive ping.
@@ -338,20 +343,20 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
         target = resolve_target(client, parts[1])
         if target is None:
             console.print(f"[red]Attribute not found.[/red]{_not_found_hint(client, parts[1])}")
-            return None
+            return "error"
         if not is_descriptor(target) and "read" not in target.properties:
             console.print("[red]Not readable.[/red]")
-            return None
+            return "error"
         try:
             offset = int(parts[2], 0) if len(parts) == 3 else 0
             value = bytes(await read_target(client, target))
             value = _slice_offset(value, offset)
         except ValueError as exc:
             console.print(f"[red]{exc}[/red]")
-            return None
+            return "error"
         except Exception as exc:
             _print_gatt_error(exc, "read that attribute")
-            return None
+            return "error"
         name = uuid_name(target.uuid)
         label = f" ({name})" if name else ""
         kind = "descriptor" if is_descriptor(target) else "characteristic"
@@ -364,13 +369,13 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
         target = resolve_target(client, parts[1])
         if target is None:
             console.print(f"[red]Attribute not found.[/red]{_not_found_hint(client, parts[1])}")
-            return None
+            return "error"
         response = cmd == "write-req"
         if not is_descriptor(target):
             required = "write" if response else "write-without-response"
             if required not in target.properties:
                 console.print(f"[red]Characteristic lacks {required}.[/red]")
-                return None
+                return "error"
         try:
             payload = parse_payload(
                 parts[2], quoted=quoted_flags[2] if len(quoted_flags) > 2 else False
@@ -386,19 +391,32 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
             console.print(f"[green]Sent {len(payload)} byte(s) to {target_label(target)}.[/green]")
         except ValueError as exc:
             console.print(f"[red]{exc}[/red]")
+            return "error"
         except Exception as exc:
             _print_gatt_error(exc, "write that attribute")
+            return "error"
         return None
 
-    if cmd == "profile" and len(parts) in {1, 2}:
-        from wamble.export import build_tree_with_values, dump_tree
+    if cmd == "profile":
+        from wamble.export import build_tree_with_values, dump_tree, wamble_to_whad
 
+        flags = [p for p in parts[1:] if p.startswith("-")]
+        files = [p for p in parts[1:] if not p.startswith("-")]
+        if any(flag != "--whad" for flag in flags) or len(files) > 1:
+            console.print("[yellow]Usage: profile [FILE] [--whad][/yellow]")
+            return "error"
         tree = await build_tree_with_values(client)
+        if "--whad" in flags:
+            tree = wamble_to_whad(tree)
         text = dump_tree(tree)
-        if len(parts) == 2:
-            with open(parts[1], "w", encoding="utf-8") as handle:
-                handle.write(text + "\n")
-            console.print(f"[green]Profile written to {parts[1]}[/green]")
+        if files:
+            try:
+                with open(files[0], "w", encoding="utf-8") as handle:
+                    handle.write(text + "\n")
+            except OSError as exc:
+                console.print(f"[red]Could not write profile: {exc}[/red]")
+                return "error"
+            console.print(f"[green]Profile written to {files[0]}[/green]")
         else:
             print(text)
         return None
@@ -409,7 +427,7 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
             console.print(
                 f"[red]Characteristic not found.[/red]{_not_found_hint(client, parts[1])}"
             )
-            return None
+            return "error"
         key = char.handle
         if cmd == "unnotify":
             if key not in subscriptions:
@@ -422,7 +440,7 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
         acceptable = "notify" if cmd == "notify" else "indicate"
         if acceptable not in char.properties:
             console.print(f"[red]Characteristic lacks {acceptable} property.[/red]")
-            return None
+            return "error"
         if key in subscriptions:
             console.print("[yellow]Already subscribed.[/yellow]")
             return None
@@ -435,10 +453,11 @@ async def _dispatch(client, parts, subscriptions, args) -> str | None:  # noqa: 
             )
         except Exception as exc:
             _print_gatt_error(exc, f"subscribe to {acceptable}")
+            return "error"
         return None
 
     console.print("[yellow]Invalid command or arguments.[/yellow]")
-    return None
+    return "error"
 
 
 async def main():  # noqa: C901
@@ -455,10 +474,15 @@ async def main():  # noqa: C901
     parser.add_argument(
         "--log",
         metavar="FILE",
-        help="Append session commands to FILE",
+        help="Append a transcript of session commands and output to FILE",
     )
     args = parser.parse_args()
     session_log = SessionLog(args.log)
+    session_log.attach(console)
+    from wamble.common import console as common_console
+
+    if common_console is not console:
+        session_log.attach(common_console)
 
     client = None
     subscriptions = {}  # handle -> characteristic UUID, for re-arming on reconnect

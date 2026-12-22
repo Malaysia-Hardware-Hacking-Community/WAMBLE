@@ -9,10 +9,6 @@ from wamble.common import (
 )
 
 
-class FakeUnavailable(Exception):
-    """Stand-in when the real bleak type is awkward to construct in a test."""
-
-
 def test_recognises_bleak_not_available_error():
     from bleak.exc import BleakBluetoothNotAvailableError, BleakBluetoothNotAvailableReason
 

@@ -19,6 +19,7 @@ from wamble.common import (
     console,
     scan_address_kind,
 )
+from wamble.device_info import read_identity
 from wamble.exploits.posture_scan import assess
 from wamble.exploits.recon_dump import harvest
 from wamble.export import build_tree_with_values, wamble_to_whad
@@ -76,6 +77,35 @@ def render_markdown(report: dict) -> str:
     return "\n".join(lines)
 
 
+def identity_from_scan_record(target: str, address: str, scans_dir: Path | None = None) -> str:
+    """Best identity string from the newest matching saved scan record, or ``""``."""
+    directory = scans_dir if scans_dir is not None else Path.cwd() / "scans"
+    if not directory.is_dir():
+        return ""
+    files = sorted(directory.glob("scan-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    needles = {str(target or "").casefold(), str(address or "").casefold()}
+    needles.discard("")
+    for path in files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for record in data.get("devices") or []:
+            addr = str(record.get("address") or "")
+            name = str(record.get("name") or "")
+            display = str(record.get("display") or "").strip()
+            if addr.casefold() not in needles and name.casefold() not in needles:
+                continue
+            if display and display not in {"(unnamed)", name}:
+                return display.lstrip("· ").strip()
+            manufacturer = str(record.get("manufacturer_data") or "").strip()
+            if manufacturer:
+                return manufacturer
+            if name and name != "(unnamed)":
+                return name
+    return ""
+
+
 async def build_report(client, target: str, adv=None) -> dict:
     """Build the combined read-only report for an already-connected *client*."""
     export = await build_tree_with_values(client)
@@ -84,6 +114,13 @@ async def build_report(client, target: str, adv=None) -> dict:
     identity = ""
     if adv is not None:
         identity = identify(adv)
+    if not identity:
+        try:
+            identity = await read_identity(client)
+        except Exception:
+            identity = ""
+    if not identity:
+        identity = identity_from_scan_record(target, str(getattr(client, "address", "") or ""))
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "device": {

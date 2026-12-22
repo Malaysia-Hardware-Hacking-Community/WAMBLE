@@ -8,7 +8,19 @@ write some bytes, subscribe to notifications.
 ```bash
 wamble-gatt "GBK_H619A"          # match by name (or paste an address)
 wamble-gatt "GBK_H619A" --keepalive 0   # turn off the idle keep-alive ping
+wamble-gatt "GBK_H619A" --log session.txt   # transcript of commands and output
 ```
+
+To run the same commands from a script instead of the prompt, use `wamble-batch`:
+
+```bash
+wamble-batch "GBK_H619A" blink.txt
+wamble-batch "GBK_H619A" blink.txt --stop-on-error
+cat blink.txt | wamble-batch "GBK_H619A" -
+```
+
+`wamble-batch` exits `1` when a command fails (GATT error or invalid syntax).
+`--stop-on-error` stops at the first failure.
 
 It connects, dumps the GATT tree, and drops you at a `[gatt]` prompt. Paste works
 (Cmd-V), and anything after a `#` on a line is ignored, so you can paste a command
@@ -30,7 +42,7 @@ leaving the terminal in a weird state.
 | `read HANDLE_OR_UUID [OFFSET]` | Read a characteristic or descriptor; optional offset | `read 2b10` |
 | `write-req HANDLE_OR_UUID HEX_OR_"ASCII"` | Write *with* response, needs the `write` property | `write-req 2a00 "Hello"` |
 | `write-cmd HANDLE_OR_UUID HEX_OR_"ASCII"` | Write *without* response, needs `write-without-response` | `write-cmd 2b11 3301010000000000000000000000000000000033` |
-| `profile [FILE]` | Export the GATT profile with values | `profile snapshot.json` |
+| `profile [FILE] [--whad]` | Export the GATT profile with values | `profile snapshot.json --whad` |
 | `notify HANDLE_OR_UUID` | Subscribe; updates stream in until `unnotify` | `notify 18` |
 | `indicate HANDLE_OR_UUID` | Subscribe (acknowledged notifications) | `indicate 18` |
 | `unnotify HANDLE_OR_UUID` | Stop a subscription (works even while updates scroll past) | `unnotify 18` |

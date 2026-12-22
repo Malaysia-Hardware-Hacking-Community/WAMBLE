@@ -121,6 +121,7 @@ class SessionLog:
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path else None
         self._handle = None
+        self._attached: list[tuple[object, object]] = []
         if self.path is not None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             # Session-scoped handle: opened here, closed by :meth:`close`.
@@ -132,7 +133,41 @@ class SessionLog:
         self._handle.write(text.rstrip("\n") + "\n")
         self._handle.flush()
 
+    def attach(self, console) -> None:
+        """Mirror *console* output into this transcript (no-op when logging is off)."""
+        if self._handle is None or console is None:
+            return
+        original = console.print
+
+        def _logged_print(*args, **kwargs):
+            original(*args, **kwargs)
+            self._record_print(console, args, kwargs)
+
+        console.print = _logged_print
+        self._attached.append((console, original))
+
+    def _record_print(self, console, args, kwargs) -> None:
+        from io import StringIO
+
+        from rich.console import Console
+
+        buf = StringIO()
+        recorder = Console(
+            file=buf,
+            force_terminal=False,
+            no_color=True,
+            width=getattr(console, "width", 80) or 80,
+            highlight=False,
+        )
+        recorder.print(*args, **kwargs)
+        text = buf.getvalue().rstrip("\n")
+        if text:
+            self.write(text)
+
     def close(self) -> None:
+        for console, original in self._attached:
+            console.print = original
+        self._attached.clear()
         if self._handle is not None:
             self._handle.close()
             self._handle = None
@@ -145,6 +180,38 @@ def _restore_term(fd: int, saved) -> None:
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     except Exception:
         pass
+
+
+def consume_escape_sequence(read_char: Callable[[], str]) -> None:
+    """Discard the rest of an ANSI/VT escape sequence after the leading ESC.
+
+    Arrow keys and similar terminal sequences arrive as ESC ``[`` … final-byte
+    (CSI) or ESC ``O`` + one byte (SS3). Consuming them keeps ``[A``-style
+    fragments out of the input buffer.
+    """
+    nxt = read_char()
+    if nxt == "[":
+        while True:
+            ch = read_char()
+            if not ch or "@" <= ch <= "~":
+                return
+    elif nxt == "O":
+        read_char()
+
+
+def _apply_tab_completion(
+    buf: list[str], prompt: str, completer: Callable[[str], list[str]]
+) -> None:
+    matches = completer("".join(buf))
+    if len(matches) == 1:
+        filled = matches[0]
+        extra = filled[len("".join(buf).lstrip()) :]
+        buf.extend(extra)
+        sys.stdout.write(extra)
+        sys.stdout.flush()
+    elif len(matches) > 1:
+        sys.stdout.write("\n" + "  ".join(matches) + "\n" + prompt + "".join(buf))
+        sys.stdout.flush()
 
 
 def read_line_posix(prompt: str, completer: Callable[[str], list[str]]) -> tuple[str, str | None]:
@@ -189,17 +256,11 @@ def read_line_posix(prompt: str, completer: Callable[[str], list[str]]) -> tuple
                     sys.stdout.write("\b \b")
                     sys.stdout.flush()
                 continue
+            if ch == "\x1b":
+                consume_escape_sequence(lambda: sys.stdin.read(1))
+                continue
             if ch == "\t":
-                matches = completer("".join(buf))
-                if len(matches) == 1:
-                    filled = matches[0]
-                    extra = filled[len("".join(buf).lstrip()) :]
-                    buf.extend(extra)
-                    sys.stdout.write(extra)
-                    sys.stdout.flush()
-                elif len(matches) > 1:
-                    sys.stdout.write("\n" + "  ".join(matches) + "\n" + prompt + "".join(buf))
-                    sys.stdout.flush()
+                _apply_tab_completion(buf, prompt, completer)
                 continue
             if ch.isprintable():
                 buf.append(ch)

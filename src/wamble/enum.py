@@ -47,6 +47,28 @@ INTERESTING_UUIDS = {
 CTF_INTERESTING_UUIDS = INTERESTING_UUIDS
 
 
+def _cacheable_advertised_name(name: str | None, address: str) -> str:
+    """Return a stable advertised name, or ``""`` when *name* is only the address.
+
+    bleak falls back to the device address (or a macOS CoreBluetooth UUID) when
+    the peripheral advertised no name. Persisting ``name:<addr-or-uuid>`` would
+    pollute the identity cache, so those fallbacks are dropped.
+    """
+    text = (name or "").strip()
+    if not text or text == "(unnamed)":
+        return ""
+    addr = str(address or "").strip()
+    if text.casefold() == addr.casefold():
+        return ""
+    compact = text.replace(":", "").replace("-", "")
+    addr_compact = addr.replace(":", "").replace("-", "")
+    if compact and compact.casefold() == addr_compact.casefold():
+        return ""
+    if len(text) == 36 and text.count("-") == 4:
+        return ""
+    return text
+
+
 def _status(args) -> Console:
     return err if getattr(args, "json", False) else console
 
@@ -127,7 +149,7 @@ async def main():  # noqa: C901
             remember_identity(
                 client.address,
                 identity,
-                advertised_name=client.name or "",
+                advertised_name=_cacheable_advertised_name(client.name, client.address),
             )
 
         count = 0
