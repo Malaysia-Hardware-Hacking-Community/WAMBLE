@@ -6,7 +6,7 @@ Here is where to look when you need a hand with WAMBLE.
 
 - The [README](../README.md) covers installation, the available tools, and
   common problems such as Bluetooth permissions.
-- The [gatt_cli cheatsheet](../docs/GATT-CLI-CHEATSHEET.md) explains the
+- The [wamble-gatt cheatsheet](../docs/GATT-CLI-CHEATSHEET.md) explains the
   interactive prompt and how the LED control payloads are built.
 - The [exploits README](../src/wamble/exploits/README.md) documents the
   proof-of-concept tools.

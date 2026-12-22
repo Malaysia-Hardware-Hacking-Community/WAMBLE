@@ -26,7 +26,14 @@ from typing import Any
 
 from rich.console import Console
 
-from wamble.common import add_connection_args, connect, describe_gatt_error, find_characteristic
+from wamble.common import (
+    add_connection_args,
+    connect,
+    describe_gatt_error,
+    find_characteristic,
+    gatt_error_code,
+    is_gatt_refusal,
+)
 
 console = Console()
 
@@ -41,7 +48,11 @@ def pairing_support(platform: str) -> dict:
         return {
             "explicit_pair": True,
             "explicit_unpair": True,
-            "note": "Windows pairs and unpairs through the WinRT pairing API.",
+            "note": (
+                "Windows pairs and unpairs through the WinRT pairing API. "
+                "bleak currently supports Just Works (CONFIRM_ONLY); passkey/PIN "
+                "pairing requires the OS dialog."
+            ),
         }
     if platform == "darwin":
         return {
@@ -60,17 +71,47 @@ def pairing_support(platform: str) -> dict:
     }
 
 
+def _needs_encryption(exc: BaseException) -> bool:
+    """True when a GATT error means the link is not encrypted / authenticated."""
+    code = gatt_error_code(exc)
+    if code in {0x05, 0x08, 0x0F}:
+        return True
+    return is_gatt_refusal(exc)
+
+
+async def _read_char(client: Any, trigger_char: Any) -> tuple[bool, str]:
+    """Read *trigger_char*. Returns ``(ok, detail)``."""
+    try:
+        await client.read_gatt_char(trigger_char)
+        return True, "characteristic read succeeded"
+    except Exception as exc:
+        return False, describe_gatt_error(exc)
+
+
 async def attempt_pair(client: Any, trigger_char: Any = None) -> tuple[str, str]:
     """Drive OS pairing. Returns ``(status, detail)``.
 
     status is one of:
     ``"paired"`` (the explicit OS API did it), ``"triggered"`` (an encrypted read
-    kicked off the OS auto-pairing), ``"manual"`` (no explicit API and no trigger
+    kicked off the OS auto-pairing and a follow-up read succeeded),
+    ``"unverified"`` (a read succeeded without an encryption error, so pairing
+    was not confirmed), ``"manual"`` (no explicit API and no trigger
     characteristic was given), or ``"failed"``.
     """
     try:
         await client.pair()
-        return ("paired", "Paired through the OS pairing API.")
+        if trigger_char is None:
+            return ("paired", "Paired through the OS pairing API.")
+        ok, detail = await _read_char(client, trigger_char)
+        if not ok:
+            return (
+                "failed",
+                f"OS reported paired, but the encrypted characteristic could not be read: {detail}",
+            )
+        return (
+            "paired",
+            "Paired through the OS pairing API, and the encrypted characteristic is readable.",
+        )
     except NotImplementedError:
         if trigger_char is None:
             return (
@@ -81,8 +122,20 @@ async def attempt_pair(client: Any, trigger_char: Any = None) -> tuple[str, str]
         try:
             await client.read_gatt_char(trigger_char)
         except Exception as exc:
-            return ("failed", f"could not trigger pairing: {describe_gatt_error(exc)}")
-        return ("triggered", "Read an encrypted characteristic; the OS handled pairing.")
+            if not _needs_encryption(exc):
+                return ("failed", f"could not trigger pairing: {describe_gatt_error(exc)}")
+            ok, detail = await _read_char(client, trigger_char)
+            if ok:
+                return (
+                    "triggered",
+                    "The encrypted characteristic is readable after the OS pairing prompt.",
+                )
+            return ("failed", f"pairing did not complete: {detail}")
+        return (
+            "unverified",
+            "The characteristic read succeeded without an encryption error, so pairing "
+            "was not confirmed. Pass --char of a characteristic that requires encryption.",
+        )
     except Exception as exc:
         return ("failed", str(exc) or type(exc).__name__)
 
@@ -111,6 +164,7 @@ _STATUS_STYLE = {
     "paired": "bold green",
     "triggered": "green",
     "unpaired": "bold green",
+    "unverified": "yellow",
     "manual": "yellow",
     "failed": "red",
 }
@@ -130,7 +184,10 @@ async def main() -> None:
     parser.add_argument(
         "--char",
         default=None,
-        help="Characteristic UUID to read to trigger pairing on macOS (an encrypted one)",
+        help=(
+            "Characteristic UUID to read to trigger pairing on macOS, and to "
+            "verify encryption after pairing on any platform"
+        ),
     )
     add_connection_args(parser)
     args = parser.parse_args()
@@ -143,7 +200,9 @@ async def main() -> None:
 
     client = None
     try:
-        client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+        client = await connect(
+            args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+        )
         if client is None:
             sys.exit(1)
 

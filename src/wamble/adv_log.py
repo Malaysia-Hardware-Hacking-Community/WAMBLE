@@ -26,7 +26,7 @@ from typing import Any
 from bleak import BleakScanner
 from rich.console import Console
 
-from wamble.common import parse_advertisement_data
+from wamble.common import exit_if_bluetooth_unavailable, parse_advertisement_data
 
 # Status messages go to stderr so a stdout CSV stream stays clean for piping.
 err = Console(stderr=True)
@@ -112,6 +112,9 @@ async def run_log(args: argparse.Namespace) -> None:
         err.print(f"[cyan]Logging advertisements {window}...[/cyan]")
         try:
             await _scan_until_done(on_detection, args.timeout)
+        except Exception as exc:
+            exit_if_bluetooth_unavailable(exc)
+            raise
         finally:
             err.print(f"[green]Logged {count} advertisement rows.[/green]")
 

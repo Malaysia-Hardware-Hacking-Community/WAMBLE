@@ -1,6 +1,6 @@
-# gatt_cli cheatsheet
+# wamble-gatt cheatsheet
 
-gatt_cli is the interactive prompt for poking at a BLE device: read a value,
+`wamble-gatt` is the interactive prompt for poking at a BLE device: read a value,
 write some bytes, subscribe to notifications.
 
 ## Starting it
@@ -105,7 +105,7 @@ off. So the frame type, the command byte, the padding, and the checksum rule are
 all verified against the real hardware, not copied off a wiki and hoped for.
 
 If you ever meet a device whose format you *don't* know, the toolkit is enough to
-work it out. Find the writable characteristic with `enum_ble`, `notify` its notify
+work it out. Find the writable characteristic with `wamble-enum`, `notify` its notify
 characteristic while you drive the official app, and watch the frames come in.
 Then replay them, change a byte at a time, and see how the device reacts. To spot
 a checksum, flip a single data byte: if the device suddenly ignores a frame it

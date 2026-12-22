@@ -408,7 +408,9 @@ async def main():  # noqa: C901
     saved_term = _save_terminal()  # restored on exit so the shell stays usable
 
     try:
-        client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+        client = await connect(
+            args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+        )
         if client is None:
             return
         print_gatt_tables(client)

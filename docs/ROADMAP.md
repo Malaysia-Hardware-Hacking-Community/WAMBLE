@@ -43,7 +43,7 @@ Moderate additions, built on Tier 1.
   is), lossless value decoding (ASCII gutter), single-source version, project
   `scans/` directory with a clear action, and UTF-8 everywhere.
 
-## Tier 3 - proposed (next)
+## Tier 3 - shipped (v0.2.0)
 
 Harder but feasible, and chosen so that **every one behaves the same on macOS and
 Windows** (WAMBLE's whole point). Anything that would work on only one platform is

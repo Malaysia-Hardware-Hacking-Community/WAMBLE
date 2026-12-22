@@ -2,14 +2,16 @@
 
 [![CI](https://github.com/Malaysia-Hardware-Hacking-Community/WAMBLE/actions/workflows/ci.yml/badge.svg)](https://github.com/Malaysia-Hardware-Hacking-Community/WAMBLE/actions/workflows/ci.yml)
 [![macOS](https://img.shields.io/badge/macOS-tested-success?logo=apple&logoColor=white)](https://github.com/Malaysia-Hardware-Hacking-Community/WAMBLE/actions/workflows/ci.yml)
-[![Windows](https://img.shields.io/badge/Windows-tested-success?logo=windows&logoColor=white)](https://github.com/Malaysia-Hardware-Hacking-Community/WAMBLE/actions/workflows/ci.yml)
+[![Windows](https://img.shields.io/badge/Windows-CI-success?logo=windows&logoColor=white)](https://github.com/Malaysia-Hardware-Hacking-Community/WAMBLE/actions/workflows/ci.yml)
 
 <p align="center">
   <img src="assets/WAMBLE-TUI.png" alt="WAMBLE terminal UI (ble_tui) showing the main menu" width="720">
 </p>
 
-Bluetooth Low Energy tooling for **macOS and Windows**, in the shape of the
-Linux `gatttool` and BlueZ command-line utilities.
+A general-purpose Bluetooth Low Energy toolkit for **macOS and Windows**, in
+the shape of the Linux `gatttool` and BlueZ command-line utilities. CTF
+exercises are one optional use of the same tools, alongside everyday scan,
+enumerate, log, and GATT workflows.
 
 `gatttool`, `bluetoothctl`, `btmgmt` and `hciconfig` are part of the Linux BlueZ
 stack. They do not exist on macOS (which talks to Bluetooth through
@@ -26,11 +28,11 @@ No `sudo`, no `hcitool`, no BlueZ. Just Python.
 > attacks. Only point it at devices you own or have written permission to test.
 > See [SECURITY.md](.github/SECURITY.md).
 
-> **Platform status.** WAMBLE is developed and tested on macOS. Windows support
-> runs on bleak's WinRT backend and is expected to work from PowerShell, but has
-> not been verified on a Windows machine yet. If you run it on Windows, reports
-> and pull requests are welcome. Where macOS and Windows differ, it is called out
-> below.
+> **Platform status.** The hardware-free test suite runs in CI on macOS and
+> Windows. Live radio work is still verified primarily on macOS; Windows uses
+> bleak's WinRT backend and is expected to work from PowerShell. If you run it
+> on Windows hardware, reports and pull requests are welcome. Where macOS and
+> Windows differ, it is called out below.
 
 [bleak]: https://github.com/hbldh/bleak
 [rich]: https://github.com/Textualize/rich
@@ -75,10 +77,13 @@ If PowerShell blocks the activate script, allow it for the session with
 `Set-ExecutionPolicy -Scope Process RemoteSigned`. Use `python` (or `py`) in
 place of `python3`.
 
-The install adds `wamble-scan`, `wamble-watch`, `wamble-enum`, `wamble-gatt`,
-`wamble-find`, `wamble-battery`, `wamble-device-info`, `wamble-mtu`,
-`wamble-params` and `wamble-ctf`. Each is the same as `python -m wamble.<tool>`;
-for example `wamble-scan -t 15` is `python -m wamble.scan -t 15`.
+The install adds all 19 `wamble-*` commands: `wamble-scan`, `wamble-watch`,
+`wamble-enum`, `wamble-gatt`, `wamble-find`, `wamble-battery`,
+`wamble-device-info`, `wamble-mtu`, `wamble-params`, `wamble-ctf`,
+`wamble-export`, `wamble-bench`, `wamble-range`, `wamble-pair`, `wamble-batch`,
+`wamble-profile`, `wamble-adv-log`, `wamble-notify-log` and `wamble-targets`.
+Each is the same as `python -m wamble.<tool>`; for example `wamble-scan -t 15`
+is `python -m wamble.scan -t 15`.
 
 ## Quick start
 
@@ -157,6 +162,15 @@ what you enumerated it as instead of showing `(unnamed)` again. The advertised
 name always wins when present; the learned name only fills a blank. The cache is
 `identities.json` next to the targets file, overridable with `$WAMBLE_IDENTITIES`.
 
+On macOS the cached address is a CoreBluetooth UUID that changes across reboots.
+When the device advertised a stable name at enumeration time, that name is stored
+as a secondary key so the learned label can be recovered after the UUID rotates.
+A device that advertised no name cannot be re-identified from the cache after a
+reboot; scan again and re-enumerate, or save an `@alias` to a name substring.
+
+`--write-to` JSON includes `os` and `address_kind` (`mac` or
+`corebluetooth-uuid`) so a consumer can tell which identifier the scan recorded.
+
 ### Watching advertisements live
 
 ```bash
@@ -203,6 +217,7 @@ wamble-enum "Acme Tracker"
 wamble-enum "Acme Tracker" --readable       # read everything readable
 wamble-enum "Acme Tracker" --filter-uuid 2a  # just UUIDs containing "2a"
 wamble-enum "Acme Tracker" --notify          # subscribe and stream updates
+wamble-enum "Acme Tracker" --uncached        # Windows: bypass a stale GATT cache
 ```
 
 ### Interactive client
@@ -340,11 +355,16 @@ and why a self-contained pairing stack here would need an external USB radio, se
 [`docs/ROADMAP.md`](docs/ROADMAP.md)). So this tool drives the OS pairing and
 reports the result:
 
-- **Windows**: `pair`/`--unpair` call the WinRT pairing API directly.
+- **Windows**: `pair`/`--unpair` call the WinRT pairing API directly. bleak
+  currently supports Just Works (`CONFIRM_ONLY`); passkey/PIN pairing requires
+  the OS dialog. Pass `--char` to verify pairing by reading an encrypted
+  characteristic afterwards.
 - **macOS**: there is no explicit pairing call; CoreBluetooth auto-pairs on the
   first access to an encryption-protected characteristic, so pass `--char <uuid>`
-  of such a characteristic and the tool reads it to trigger pairing. Unpairing is
-  done in System Settings > Bluetooth.
+  of such a characteristic and the tool reads it to trigger pairing. A read that
+  succeeds without an encryption error is reported as unverified, because that
+  does not prove pairing happened. Unpairing is done in System Settings >
+  Bluetooth.
 
 ### Target profiles
 
@@ -377,12 +397,14 @@ Beyond the individual tools, WAMBLE ships three extras, all built on the same
   arguments, and includes a captures viewer. Use the **`.sh`** on macOS and Linux
   shells (or WSL and Git Bash), and the **`.ps1`** natively in PowerShell on
   Windows. You can also call the tools directly. Both launchers have identical
-  menus.
+  menus, including the scan-cache device picker and the general tools
+  (`wamble-export`, `wamble-batch`, `wamble-profile`, `wamble-adv-log`,
+  `wamble-notify-log`, `wamble-targets`).
 - **[`wamble.exploits`](src/wamble/exploits/)**: a suite of authorized,
   non-destructive BLE vulnerability demonstrations (unauthenticated GATT harvest,
   posture assessment, LED control PoC, notification capture, capture-replay,
-  persistence, device-name defacement, passive advertisement harvest), each
-  targeting one named device, for hardware you own. Run them as
+  persistence, device-name defacement, passive advertisement harvest, GATT write
+  fuzzer), each targeting one named device, for hardware you own. Run them as
   `python -m wamble.exploits.<tool>`. See
   [the exploits README](src/wamble/exploits/README.md).
 - **`wamble-ctf`** ([`wamble.ctf`](src/wamble/ctf.py)): a gatttool-style,
@@ -405,6 +427,17 @@ peripheral's real Bluetooth MAC. It is stable, and it is the thing you can pass 
 a target. On **macOS**, CoreBluetooth hides the MAC and hands you a per-host UUID
 instead, which changes across reboots. On macOS, prefer a **name substring**. On
 Windows you can use either the name or the MAC. All tools accept either.
+
+**Duplicate advertisements.** macOS CoreBluetooth coalesces advertisements and
+does not expose the raw duplicate stream a BlueZ sniffer would. Scan tables
+therefore show one row per CoreBluetooth UUID, and RSSI is the latest value the
+OS reported. Windows WinRT likewise surfaces the OS view of advertisements, with
+the real MAC.
+
+**OS Bluetooth boundaries.** Neither CoreBluetooth nor WinRT gives applications
+raw HCI, L2CAP, or SMP sockets. Pairing is always performed by the OS. If the
+adapter is off or permission is denied, WAMBLE prints a short OS-specific hint
+and exits instead of dumping a traceback.
 
 **ATT handles.** BlueZ and `gatttool` expose the real ATT handle of each
 attribute. WinRT exposes real handles. **CoreBluetooth does not**, so bleak

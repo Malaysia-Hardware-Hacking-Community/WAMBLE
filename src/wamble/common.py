@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -389,16 +390,50 @@ def load_identities(path: Path | None = None) -> dict[str, str]:
     return {str(k): v for k, v in data.items() if isinstance(v, str)}
 
 
-def learned_identity(address: str, path: Path | None = None) -> str:
-    """Return the name a past enumeration learned for *address*, or ``""``."""
-    return load_identities(path).get(str(address), "")
+def _advertised_name_key(advertised_name: str) -> str:
+    """Cache key for a stable advertised name, used when the address may rotate."""
+    return f"name:{advertised_name.strip().casefold()}"
 
 
-def remember_identity(address: str, name: str, path: Path | None = None) -> None:
+def learned_identity(
+    address: str,
+    advertised_name: str = "",
+    path: Path | None = None,
+) -> str:
+    """Return the name a past enumeration learned for this device, or ``""``.
+
+    Looks up *address* first. On macOS the CoreBluetooth UUID in *address*
+    changes across reboots, so a miss then tries the advertised name when one
+    was stored. Devices that advertise no name still cannot be re-identified
+    after a UUID rotation; that limit is documented in the README.
+    """
+    identities = load_identities(path)
+    found = identities.get(str(address), "")
+    if found:
+        return found
+    name = (advertised_name or "").strip()
+    if name and name != "(unnamed)":
+        return identities.get(_advertised_name_key(name), "")
+    return ""
+
+
+def remember_identity(
+    address: str,
+    name: str,
+    path: Path | None = None,
+    *,
+    advertised_name: str = "",
+) -> None:
     """Record that *address* was enumerated as *name*.
 
     A blank name, or one that repeats what is already stored, is a no-op so the
     cache file is only rewritten when it actually changes.
+
+    When *advertised_name* is a non-empty stable name, it is also stored as a
+    secondary key so a later scan can recover the learned identity after a
+    macOS CoreBluetooth UUID rotation. Two devices that share an advertised
+    name will collide on that secondary key; the address key still wins when
+    it matches.
     """
     address = str(address)
     name = name.strip()
@@ -406,12 +441,151 @@ def remember_identity(address: str, name: str, path: Path | None = None) -> None
         return
     path = path or identities_path()
     identities = load_identities(path)
-    if identities.get(address) == name:
+    advertised = (advertised_name or "").strip()
+    name_key = _advertised_name_key(advertised) if advertised and advertised != "(unnamed)" else ""
+    unchanged = identities.get(address) == name and (
+        not name_key or identities.get(name_key) == name
+    )
+    if unchanged:
         return
     identities[address] = name
+    if name_key:
+        identities[name_key] = name
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(identities, f, indent=2, sort_keys=True)
+
+
+def scan_address_kind(platform: str | None = None) -> str:
+    """How this OS reports ``BLEDevice.address``: a MAC, or a CoreBluetooth UUID."""
+    platform = sys.platform if platform is None else platform
+    return "corebluetooth-uuid" if platform == "darwin" else "mac"
+
+
+def advertised_scan_name(record: dict) -> str:
+    """The advertised name from a scan JSON record, or ``""`` when unnamed."""
+    for key in ("name", "local_name"):
+        value = str(record.get(key) or "").strip()
+        if value and value != "(unnamed)":
+            return value
+    return ""
+
+
+def preferred_scan_target(
+    record: dict,
+    records: list[dict],
+    targets: dict[str, str] | None = None,
+) -> str:
+    """Pick a reconnectable identifier for a cached scan row.
+
+    Preference, strongest first:
+
+    1. a saved ``@alias`` whose identifier uniquely matches this row;
+    2. the advertised name, when it is non-empty and unique in *records*;
+    3. the raw address (a MAC on Windows, a CoreBluetooth UUID on macOS).
+    """
+    address = str(record.get("address") or "").strip()
+    advertised = advertised_scan_name(record)
+    targets = load_targets() if targets is None else targets
+
+    def _row_matches(ident: str, row: dict) -> bool:
+        needle = ident.strip().casefold()
+        if not needle:
+            return False
+        row_addr = str(row.get("address") or "").strip().casefold()
+        if needle == row_addr:
+            return True
+        row_name = advertised_scan_name(row).casefold()
+        return bool(row_name) and needle in row_name
+
+    alias_hits = [
+        alias
+        for alias, ident in targets.items()
+        if _row_matches(ident, record)
+        and sum(1 for row in records if _row_matches(ident, row)) == 1
+    ]
+    if len(alias_hits) == 1:
+        return f"@{alias_hits[0]}"
+
+    if advertised:
+        same = [
+            row for row in records if advertised_scan_name(row).casefold() == advertised.casefold()
+        ]
+        if len(same) == 1:
+            return advertised
+    return address
+
+
+def bluetooth_unavailable_hint(platform: str | None = None) -> str:
+    """OS-specific advice when the Bluetooth adapter cannot be used."""
+    platform = sys.platform if platform is None else platform
+    if platform == "darwin":
+        return (
+            "Turn Bluetooth on, and allow it for this terminal under "
+            "System Settings > Privacy & Security > Bluetooth."
+        )
+    if platform.startswith("win"):
+        return (
+            "Turn Bluetooth on in Settings > Bluetooth & devices, and allow "
+            "this app to use Bluetooth."
+        )
+    return "Turn Bluetooth on and make sure this process can access the adapter."
+
+
+def is_bluetooth_unavailable(exc: BaseException) -> bool:
+    """True when *exc* means the OS Bluetooth stack cannot be used.
+
+    Prefers ``bleak.exc.BleakBluetoothNotAvailableError`` (bleak 2+). Older
+    bleak builds, and wrapped errors, are recognised by type name and by a
+    small set of adapter-unavailable messages.
+    """
+    try:
+        from bleak.exc import BleakBluetoothNotAvailableError
+    except ImportError:  # pragma: no cover - bleak>=3 always ships this
+        BleakBluetoothNotAvailableError = ()  # type: ignore[misc, assignment]
+    if BleakBluetoothNotAvailableError and isinstance(exc, BleakBluetoothNotAvailableError):
+        return True
+    if type(exc).__name__ == "BleakBluetoothNotAvailableError":
+        return True
+    text = str(exc).casefold()
+    needles = (
+        "bluetooth device is turned off",
+        "bluetooth is not available",
+        "bluetooth adapter is not available",
+        "no bluetooth adapter",
+        "could not find bluetooth",
+    )
+    return any(needle in text for needle in needles)
+
+
+def report_bluetooth_unavailable(exc: BaseException | None = None) -> None:
+    """Print a concise Bluetooth-unavailable hint and exit with code 1."""
+    detail = ""
+    if exc is not None:
+        reason = getattr(exc, "reason", None)
+        detail = f" ({reason.name})" if reason is not None and hasattr(reason, "name") else ""
+        if not detail and str(exc):
+            detail = f" ({exc})"
+    console.print(f"[red]Bluetooth is unavailable{detail}.[/red]")
+    console.print(f"[yellow]{bluetooth_unavailable_hint()}[/yellow]")
+    sys.exit(1)
+
+
+def exit_if_bluetooth_unavailable(exc: BaseException) -> None:
+    """Exit cleanly when *exc* is a Bluetooth-unavailable error; otherwise return."""
+    if is_bluetooth_unavailable(exc):
+        report_bluetooth_unavailable(exc)
+
+
+def client_backend_kwargs(*, uncached: bool = False) -> dict[str, Any]:
+    """Backend kwargs for :class:`BleakClient`.
+
+    On Windows, ``--uncached`` passes ``winrt={"use_cached_services": False}``
+    so a stale OS GATT cache is bypassed. Other platforms ignore the flag.
+    """
+    if uncached and sys.platform.startswith("win"):
+        return {"winrt": {"use_cached_services": False}}
+    return {}
 
 
 async def find_device(
@@ -459,6 +633,9 @@ async def find_device(
                         return device
     except TimeoutError:
         pass
+    except Exception as exc:
+        exit_if_bluetooth_unavailable(exc)
+        raise
     return None
 
 
@@ -468,10 +645,14 @@ async def connect(
     connect_timeout: float = 30.0,
     *,
     background: bool = False,
+    uncached: bool = False,
 ) -> BleakClient | None:
     """Connect to a BLE device identified by address or name.
 
     Returns a BleakClient on success, or None on failure.
+
+    *uncached*: on Windows, bypass the OS GATT service cache (see
+    :func:`client_backend_kwargs`).
     """
     device = await find_device(identifier, scan_timeout)
     if device is None:
@@ -480,7 +661,7 @@ async def connect(
 
     console.print(f"[green]Found device: {device.name!r} [{device.address}][/green]")
     try:
-        client = BleakClient(device)
+        client = BleakClient(device, **client_backend_kwargs(uncached=uncached))
         await client.connect(timeout=connect_timeout)
         if background:
             return client
@@ -497,6 +678,7 @@ async def connect(
         )
         return None
     except Exception as exc:
+        exit_if_bluetooth_unavailable(exc)
         # bleak error messages are usually descriptive; fall back to the type name
         # for the rare one that stringifies to empty.
         console.print(f"[red]Connection failed: {exc or type(exc).__name__}[/red]")
@@ -520,6 +702,14 @@ def add_connection_args(parser, *, scan_default: float = 15, connect_default: fl
         type=float,
         default=connect_default,
         help=f"Seconds to wait for the connection (default: {connect_default:g})",
+    )
+    parser.add_argument(
+        "--uncached",
+        action="store_true",
+        help=(
+            "On Windows, bypass the OS GATT service cache "
+            "(winrt use_cached_services=False) so a stale table is re-read"
+        ),
     )
 
 
@@ -783,12 +973,16 @@ __all__ = [
     "DISPLAYED_PROPERTIES",
     "GATTTableBuilder",
     "add_connection_args",
+    "advertised_scan_name",
     "ascii_gutter",
+    "bluetooth_unavailable_hint",
+    "client_backend_kwargs",
     "connect",
     "decode_bytes",
     "describe_gatt_error",
     "describe_value",
     "enumerate_services",
+    "exit_if_bluetooth_unavailable",
     "find_characteristic",
     "find_descriptor",
     "find_device",
@@ -796,19 +990,23 @@ __all__ = [
     "format_properties",
     "gatt_error_code",
     "identities_path",
+    "is_bluetooth_unavailable",
     "is_gatt_refusal",
     "learned_identity",
     "load_identities",
     "load_targets",
     "parse_advertisement_data",
+    "preferred_scan_target",
     "print_characteristics_table",
     "print_descriptors_table",
     "print_gatt_tables",
     "print_services_table",
     "read_gatt_char",
     "remember_identity",
+    "report_bluetooth_unavailable",
     "resolve_target",
     "save_targets",
+    "scan_address_kind",
     "short_uuid",
     "show_value",
     "targets_path",

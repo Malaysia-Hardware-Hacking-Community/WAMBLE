@@ -177,7 +177,9 @@ def run_diff(old_path: str, new_path: str) -> None:
 
 async def run_export(args: argparse.Namespace) -> None:
     """Connect, build the snapshot, and write it to a file or stdout."""
-    client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+    client = await connect(
+        args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+    )
     if client is None:
         return
     try:

@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import csv
 import json
+import sys
 from datetime import UTC, datetime
 from typing import Any
 
@@ -9,7 +10,13 @@ from bleak import BleakScanner
 from rich.console import Console
 from rich.table import Table
 
-from wamble.common import parse_advertisement_data, short_uuid, uuid_name
+from wamble.common import (
+    exit_if_bluetooth_unavailable,
+    parse_advertisement_data,
+    scan_address_kind,
+    short_uuid,
+    uuid_name,
+)
 from wamble.identify import decode_manufacturer, display_name
 
 console = Console()
@@ -149,6 +156,8 @@ def build_device_record(address: str, device: Any, adv: Any) -> dict:
         "service_uuids": adv_data["service_uuids"],
         "manufacturer_data": adv_data["manufacturer"],
         "service_data": adv_data["service_data"],
+        "os": sys.platform,
+        "address_kind": scan_address_kind(),
     }
 
 
@@ -206,6 +215,8 @@ def write_exports(
             "timestamp": datetime.now(UTC).isoformat(),
             "timeout": timeout,
             "device_count": len(records),
+            "os": sys.platform,
+            "address_kind": scan_address_kind(),
             "devices": records,
         }
         with open(json_path, "w", encoding="utf-8") as f:
@@ -293,6 +304,9 @@ async def main():
     except KeyboardInterrupt:
         if console.is_terminal:
             console.print("[yellow]Scan interrupted.[/yellow]")
+    except Exception as exc:
+        exit_if_bluetooth_unavailable(exc)
+        raise
 
     table, rows = make_table(found)
 

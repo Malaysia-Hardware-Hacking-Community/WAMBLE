@@ -67,7 +67,9 @@ async def main():
 
     client = None
     try:
-        client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+        client = await connect(
+            args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+        )
         if client is None:
             console.print("[red]Failed to connect.[/red]")
             return

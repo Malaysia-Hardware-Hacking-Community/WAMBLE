@@ -193,7 +193,95 @@ function Invoke-Tool {
     Read-Host '[done] Press Enter to return' | Out-Null
 }
 
-function Get-Device { return (Ask 'Target device (name substring or address)') }
+$ScanSeconds = 8
+
+function Get-LatestScanFile {
+    $files = @(Get-ChildItem -Path $ScansDir -Filter 'scan-*.json' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending)
+    if ($files.Count -eq 0) { return $null }
+    return $files[0].FullName
+}
+
+function Invoke-ScanToCache {
+    param([int]$Seconds = $ScanSeconds)
+    $out = New-ScanFile
+    & $Py -m wamble.scan -t $Seconds --write-to $out
+    Write-Host ''
+    Read-Host 'Press Enter to choose a device' | Out-Null
+}
+
+function Get-ScanCacheRows {
+    $path = Get-LatestScanFile
+    if (-not $path) { return @() }
+    $code = @'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+try:
+    from wamble.common import learned_identity, load_targets, preferred_scan_target
+except Exception:
+    def learned_identity(_addr, _name=""):
+        return ""
+    def load_targets():
+        return {}
+    def preferred_scan_target(record, _records, _targets=None):
+        return str(record.get("address", "")).strip()
+devs = data.get("devices", []) or []
+devs.sort(key=lambda d: d.get("rssi") if d.get("rssi") is not None else -999, reverse=True)
+targets = load_targets()
+for d in devs:
+    addr = str(d.get("address", "")).strip()
+    if not addr:
+        continue
+    rssi = d.get("rssi")
+    rssi = "-" if rssi is None else str(rssi)
+    advertised = d.get("name") or ""
+    if advertised and advertised != "(unnamed)":
+        name = advertised
+    else:
+        name = learned_identity(addr, advertised) or d.get("display") or "(unnamed)"
+    name = name.replace("\t", " ").replace("\n", " ")
+    target = preferred_scan_target(d, devs, targets).replace("\t", " ").replace("\n", " ")
+    print(f"{target}\t{rssi}\t{name}")
+'@
+    $lines = $code | & $Py - $path
+    $rows = @()
+    foreach ($line in @($lines)) {
+        if (-not $line) { continue }
+        $parts = $line -split "`t", 3
+        if ($parts.Count -lt 3 -or -not $parts[0]) { continue }
+        $rows += [pscustomobject]@{ Target = $parts[0]; Rssi = $parts[1]; Name = $parts[2] }
+    }
+    return $rows
+}
+
+function Get-Device {
+    if (-not (Get-LatestScanFile)) { Invoke-ScanToCache $ScanSeconds }
+    while ($true) {
+        $rows = @(Get-ScanCacheRows)
+        $opts = @('Rescan now')
+        foreach ($row in $rows) {
+            $label = '{0,-28} {1,6} dBm  {2}' -f $row.Name, $row.Rssi, $row.Target
+            $opts += $label
+        }
+        $opts += 'Type a name/address manually'
+        $i = Show-Menu 'Target device - pick from last scan' $opts
+        if ($i -lt 0) { return '' }
+        if ($i -eq 0) { Invoke-ScanToCache $ScanSeconds; continue }
+        if ($i -eq ($rows.Count + 1)) { return (Ask 'Target device (name substring, address, or @alias)') }
+        return $rows[$i - 1].Target
+    }
+}
+
+function Resolve-CapturePath([string]$cap) {
+    if ([string]::IsNullOrWhiteSpace($cap)) { return $cap }
+    if (Test-Path -LiteralPath $cap) { return $cap }
+    $under = Join-Path $Captures $cap
+    if (Test-Path -LiteralPath $under) { return $under }
+    return $under
+}
 
 # Map a tool to its module: toolkit tools are wamble.<name>, exploits are
 # wamble.exploits.<name>.
@@ -223,38 +311,110 @@ function Clear-Scans {
     Read-Host | Out-Null
 }
 
+function Show-AdvLog {
+    $out = Ask 'CSV output path (blank = stdout)'
+    $to = Ask 'Timeout seconds (blank = until Ctrl-C)'
+    $name = Ask 'Name substring filter (blank = all)'
+    $toolArgs = @((Tool 'adv_log'))
+    if ($out) { $toolArgs += @('-o', $out) }
+    if ($to) { $toolArgs += @('--timeout', $to) }
+    if ($name) { $toolArgs += @('-n', $name) }
+    Invoke-Tool $toolArgs
+}
+
+function Show-Profile {
+    $d = Get-Device
+    if (-not $d) { return }
+    $p = Ask 'Profile heart-rate|thermometer|csc (blank = auto)'
+    $to = Ask 'Timeout seconds (blank = until Ctrl-C)'
+    $toolArgs = @((Tool 'profiles'), $d)
+    if ($p) { $toolArgs += @('-p', $p) }
+    if ($to) { $toolArgs += @('--timeout', $to) }
+    Invoke-Tool $toolArgs
+}
+
+function Show-NotifyLog {
+    $d = Get-Device
+    if (-not $d) { return }
+    $out = Ask 'CSV output path (blank = stdout)'
+    $ch = Ask 'Characteristic UUID/handle (blank = all notify/indicate)'
+    $to = Ask 'Timeout seconds (blank = until Ctrl-C)'
+    $toolArgs = @((Tool 'notify_log'), $d)
+    if ($out) { $toolArgs += @('-o', $out) }
+    if ($ch) { $toolArgs += @('-c', $ch) }
+    if ($to) { $toolArgs += @('--timeout', $to) }
+    Invoke-Tool $toolArgs
+}
+
+function Show-TargetsMenu {
+    $i = Show-Menu 'Saved target aliases (wamble-targets)' @(
+        'List aliases',
+        'Add / update alias',
+        'Remove alias',
+        'Show profiles file path',
+        'Back')
+    switch ($i) {
+        0 { Invoke-Tool @((Tool 'targets'), 'list') }
+        1 {
+            $name = Ask 'Alias (without @)'
+            $ident = Ask 'Name substring or address'
+            if ($name -and $ident) { Invoke-Tool @((Tool 'targets'), 'add', $name, $ident) }
+        }
+        2 {
+            $name = Ask 'Alias to remove'
+            if ($name) { Invoke-Tool @((Tool 'targets'), 'remove', $name) }
+        }
+        3 { Invoke-Tool @((Tool 'targets'), 'path') }
+        default { return }
+    }
+}
+
 # --- toolkit menu ----------------------------------------------------------
 function Show-ToolkitMenu {
     while ($true) {
         $i = Show-Menu 'WAMBLE Toolkit (gatttool/BlueZ-style)' @(
-            'Scan advertisements        (scan_ble)',
-            'Watch advertisements live  (watch_ble)',
-            'Enumerate GATT + reads     (enum_ble)',
-            'Interactive GATT client    (gatt_cli)',
-            'Find UUID                  (gatt_find)',
-            'Battery level              (gatt_battery)',
-            'Device information         (read_device_info)',
-            'ATT MTU                    (gatt_mtu)',
-            'Connection params (--get)  (gatt_params)',
-            'Connection benchmark       (bench)',
-            'Signal / range monitor     (range)',
-            'Pair / unpair              (pair)',
+            'Scan advertisements        (wamble-scan)',
+            'Watch advertisements live  (wamble-watch)',
+            'Log advertisements         (wamble-adv-log)',
+            'Enumerate GATT + reads     (wamble-enum)',
+            'Interactive GATT client    (wamble-gatt)',
+            'Batch GATT commands        (wamble-batch)',
+            'Find UUID                  (wamble-find)',
+            'Battery level              (wamble-battery)',
+            'Device information         (wamble-device-info)',
+            'Read SIG profile           (wamble-profile)',
+            'ATT MTU                    (wamble-mtu)',
+            'Connection params (--get)  (wamble-params)',
+            'Export GATT snapshot       (wamble-export)',
+            'Diff GATT snapshots        (wamble-export --diff)',
+            'Connection benchmark       (wamble-bench)',
+            'Signal / range monitor     (wamble-range)',
+            'Log notifications          (wamble-notify-log)',
+            'Pair / unpair              (wamble-pair)',
+            'Manage target aliases      (wamble-targets)',
             'Delete saved scans         (clear scans/)',
             'Back')
         switch ($i) {
             0 { $s = Ask 'Scan seconds' '8'; $out = New-ScanFile; Invoke-Tool @((Tool 'scan'), '-t', $s, '--write-to', $out) }
-            1 { $t = Ask 'Timeout seconds' '20'; Invoke-Tool @((Tool 'watch'), '--timeout', $t) }
-            2 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'enum'), $d, '--readable') } }
-            3 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'interactive'), $d) } }
-            4 { $d = Get-Device; if ($d) { $u = Ask 'UUID substring'; Invoke-Tool @((Tool 'find'), $d, $u) } }
-            5 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'battery'), $d) } }
-            6 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'device_info'), $d) } }
-            7 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'mtu'), $d) } }
-            8 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'params'), $d, '--get') } }
-            9 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'bench'), $d) } }
-            10 { $d = Get-Device; if ($d) { $t = Ask 'Timeout seconds (blank=until Ctrl-C)' '30'; if ($t) { Invoke-Tool @((Tool 'range'), $d, '--timeout', $t) } else { Invoke-Tool @((Tool 'range'), $d) } } }
-            11 { $d = Get-Device; if ($d) { $c = Ask 'Encrypted char UUID to trigger pairing on macOS (blank = none)'; if ($c) { Invoke-Tool @((Tool 'pair'), $d, '--char', $c) } else { Invoke-Tool @((Tool 'pair'), $d) } } }
-            12 { Clear-Scans }
+            1 { $t = Ask 'Timeout seconds (blank = until Ctrl-C)'; if ($t) { Invoke-Tool @((Tool 'watch'), '--timeout', $t) } else { Invoke-Tool @((Tool 'watch')) } }
+            2 { Show-AdvLog }
+            3 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'enum'), $d, '--readable') } }
+            4 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'interactive'), $d) } }
+            5 { $d = Get-Device; if ($d) { $script = Ask 'Command script path (or - for stdin)'; if ($script) { Invoke-Tool @((Tool 'batch'), $d, $script) } } }
+            6 { $d = Get-Device; if ($d) { $u = Ask 'UUID substring'; Invoke-Tool @((Tool 'find'), $d, $u) } }
+            7 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'battery'), $d) } }
+            8 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'device_info'), $d) } }
+            9 { Show-Profile }
+            10 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'mtu'), $d) } }
+            11 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'params'), $d, '--get') } }
+            12 { $d = Get-Device; if ($d) { $o = Ask 'Output JSON path (blank = stdout)'; if ($o) { Invoke-Tool @((Tool 'export'), $d, '-o', $o) } else { Invoke-Tool @((Tool 'export'), $d) } } }
+            13 { $old = Ask 'Old snapshot JSON'; $new = Ask 'New snapshot JSON'; if ($old -and $new) { Invoke-Tool @((Tool 'export'), '--diff', $old, $new) } }
+            14 { $d = Get-Device; if ($d) { Invoke-Tool @((Tool 'bench'), $d) } }
+            15 { $d = Get-Device; if ($d) { $t = Ask 'Timeout seconds (blank = until Ctrl-C)'; if ($t) { Invoke-Tool @((Tool 'range'), $d, '--timeout', $t) } else { Invoke-Tool @((Tool 'range'), $d) } } }
+            16 { Show-NotifyLog }
+            17 { $d = Get-Device; if ($d) { $c = Ask 'Encrypted char UUID to trigger/verify pairing (blank = none)'; if ($c) { Invoke-Tool @((Tool 'pair'), $d, '--char', $c) } else { Invoke-Tool @((Tool 'pair'), $d) } } }
+            18 { Show-TargetsMenu }
+            19 { Clear-Scans }
             default { return }
         }
     }
@@ -288,7 +448,7 @@ function Show-ExploitMenu {
             2 { $d = Get-Device; if ($d) { $s = Ask 'Capture seconds' '12'; Invoke-Tool @((Exp 'notify_capture'), $d, '--duration', $s) } }
             3 { $d = Get-Device; if ($d) { $s = Ask 'Listen seconds' '25'; Invoke-Tool @((Exp 'adv_harvest'), $d, '--timeout', $s) } }
             4 { $d = Get-Device; if ($d -and (Require-Auth $d)) { Invoke-Tool @((Exp 'led_unauth_control'), $d, '--authorized', '--demo') } }
-            5 { $d = Get-Device; if ($d -and (Require-Auth $d)) { $c = Ask 'Capture file to replay (path)'; if ($c) { Invoke-Tool @((Exp 'replay'), $d, '--authorized', '--from-capture', $c) } } }
+            5 { $d = Get-Device; if ($d -and (Require-Auth $d)) { $c = Ask 'Capture file to replay (path under captures/)'; if ($c) { Invoke-Tool @((Exp 'replay'), $d, '--authorized', '--from-capture', (Resolve-CapturePath $c)) } } }
             6 { $d = Get-Device; if ($d -and (Require-Auth $d)) { Show-PersistMenu $d } }
             7 { $d = Get-Device; if ($d -and (Require-Auth $d)) { Show-DefaceMenu $d } }
             8 { $d = Get-Device; if ($d -and (Require-Auth $d)) { Show-FuzzMenu $d } }
@@ -330,7 +490,7 @@ function Show-FuzzMenu([string]$dev) {
 # --- CTF client ------------------------------------------------------------
 function Show-CtfMenu {
     Show-Banner
-    $dev = Ask 'CTF device name/address' '2b00042f7481c7b056c4b410d28f33cf'
+    $dev = Get-Device
     if (-not $dev) { return }
     $ctf = Tool 'ctf'
     while ($true) {

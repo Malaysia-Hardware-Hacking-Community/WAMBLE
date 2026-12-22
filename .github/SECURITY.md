@@ -43,5 +43,6 @@ report. Those belong with the device vendor through coordinated disclosure.
 
 ## Supported versions
 
-WAMBLE does not yet publish tagged releases. Security fixes land on the default
-branch, so running the latest commit is the best way to stay current.
+Tagged releases currently run from `v0.1.1` through `v0.2.0`. Security fixes
+land on the default branch and in the latest tag, so running `v0.2.0` or the
+latest commit is the best way to stay current.

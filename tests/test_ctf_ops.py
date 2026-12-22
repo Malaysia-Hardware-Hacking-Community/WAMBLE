@@ -39,12 +39,22 @@ async def test_op_read_unknown_handle_returns_empty(gatt_env):
     assert await op_read(gatt_env.client, "0x9999") == b""
 
 
-async def test_macos_value_handle_offset_resolves_one_below(gatt_env):
+async def test_macos_value_handle_offset_resolves_one_below(gatt_env, monkeypatch):
     # battery_char's handle is 0x0020. On macOS a gatttool *value* handle is one
     # above the declaration handle bleak reports, so asking for 0x0021 must fall
     # back to 0x0020 and still read the characteristic.
+    monkeypatch.setattr("wamble.ctf.sys.platform", "darwin")
     gatt_env.client.responses[("char", 0x0020)] = b"offset-ok"
     assert await op_read(gatt_env.client, "0x0021") == b"offset-ok"
+
+
+async def test_windows_does_not_apply_handle_minus_one_fallback(gatt_env, monkeypatch):
+    # WinRT exposes real GATT handles, so a miss must not silently resolve to
+    # the adjacent attribute.
+    monkeypatch.setattr("wamble.ctf.sys.platform", "win32")
+    gatt_env.client.responses[("char", 0x0020)] = b"should-not-read"
+    assert await op_read(gatt_env.client, "0x0021") == b""
+    assert await op_write(gatt_env.client, "0x0031", b"\x41", response=True) is False
 
 
 async def test_op_write_req_sets_response_true(gatt_env):

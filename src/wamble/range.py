@@ -27,7 +27,7 @@ from rich.console import Console
 from rich.live import Live
 from rich.table import Table
 
-from wamble.common import resolve_target
+from wamble.common import exit_if_bluetooth_unavailable, resolve_target
 
 console = Console()
 
@@ -209,12 +209,16 @@ async def main() -> None:
 
     console.print(f"[cyan]Tracking {args.device!r}... press Ctrl-C to stop.[/cyan]")
     scanner = BleakScanner(detection_callback=detection_callback)
-    with Live(get_renderable=render, console=console, refresh_per_second=args.refresh):
-        async with scanner:
-            if args.timeout is None:
-                await asyncio.Event().wait()
-            else:
-                await asyncio.sleep(args.timeout)
+    try:
+        with Live(get_renderable=render, console=console, refresh_per_second=args.refresh):
+            async with scanner:
+                if args.timeout is None:
+                    await asyncio.Event().wait()
+                else:
+                    await asyncio.sleep(args.timeout)
+    except Exception as exc:
+        exit_if_bluetooth_unavailable(exc)
+        raise
 
     if samples:
         console.print(f"[dim]{len(samples)} sample(s); last RSSI {samples[-1]} dBm.[/dim]")

@@ -64,7 +64,9 @@ def read_script(path: str) -> str:
 async def run_batch(args: argparse.Namespace) -> None:
     """Connect and run each command in the script in order."""
     commands = iter_commands(read_script(args.script))
-    client = await connect(args.device, args.scan_timeout, args.connect_timeout)
+    client = await connect(
+        args.device, args.scan_timeout, args.connect_timeout, uncached=args.uncached
+    )
     if client is None:
         return
 
